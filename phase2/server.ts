@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { performance } from 'node:perf_hooks';
 import express from 'express';
 import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -35,6 +38,38 @@ signaling.on('connection', (socket) => {
         }
     }
 
+    const worker = spawn(process.env.STT_PYTHON ?? '.venv/bin/python', ['phase2/stt.py']);
+    let ready = false;
+    let busy = false;
+    let submittedAt = 0;
+    let bufferedAt = 0;
+    let chunks: Buffer[] = [];
+    let frames = 0;
+
+    createInterface({ input: worker.stdout }).on('line', (line) => {
+        try {
+            const result = JSON.parse(line);
+            if (result.type === 'ready') {
+                ready = true;
+                send(result);
+                return;
+            }
+            busy = false;
+            const report = { ...result, processingMs: Math.round(performance.now() - submittedAt) };
+            console.log(report);
+            send(report);
+        } catch (error) {
+            send({ type: 'error', message: String(error) });
+        }
+    });
+    worker.stderr.on('data', (data) => console.error(data.toString()));
+    worker.on('error', (error) => send({ type: 'error', message: error.message }));
+    worker.stdin.on('error', (error) => send({ type: 'error', message: error.message }));
+    worker.on('exit', (code) => {
+        ready = false;
+        if (!closed) send({ type: 'error', message: 'STT worker exited: ' + code });
+    });
+
     peer.onicecandidate = ({ candidate }) => {
         if (candidate) {
             send({ type: 'ice', candidate: candidate.toJSON() });
@@ -47,21 +82,34 @@ signaling.on('connection', (socket) => {
         // The native WebRTC stack decodes Opus into signed PCM samples.
         const sink = new nonstandard.RTCAudioSink(track);
         sinks.add(sink);
-        let lastReport = 0;
-
         sink.ondata = ({ samples, sampleRate, channelCount }) => {
-            let sumSquares = 0;
-            for (const sample of samples) {
-                sumSquares += (sample / 32768) ** 2;
+            if (!ready || closed) return;
+            if (!frames) bufferedAt = performance.now();
+            const mono = Buffer.alloc(samples.length / channelCount * 2);
+            for (let i = 0; i < samples.length; i += channelCount) {
+                let sum = 0;
+                for (let c = 0; c < channelCount; c++) sum += samples[i + c];
+                mono.writeInt16LE(Math.round(sum / channelCount), i / channelCount * 2);
             }
-
-            const rms = Math.sqrt(sumSquares / Math.max(samples.length, 1));
-            if (Date.now() - lastReport >= 1000) {
-                lastReport = Date.now();
-                const stats = { type: 'pcm', sampleRate, channelCount, samples: samples.length, rms };
-                console.log(stats);
-                send(stats);
+            chunks.push(mono);
+            frames += mono.length / 2;
+            if (frames < sampleRate * 3) return;
+            if (busy) {
+                // Bound memory and explicitly report dropped audio under overload.
+                chunks = [];
+                frames = 0;
+                send({ type: 'warning', message: 'STT overloaded; dropped audio chunk' });
+                return;
             }
+            busy = true;
+            submittedAt = performance.now();
+            worker.stdin.write(JSON.stringify({
+                pcm: Buffer.concat(chunks).toString('base64'),
+                sampleRate,
+            }) + '\n');
+            send({ type: 'buffer', bufferingMs: Math.round(submittedAt - bufferedAt) });
+            chunks = [];
+            frames = 0;
         };
 
         track.onended = () => {
@@ -95,6 +143,7 @@ signaling.on('connection', (socket) => {
         closed = true;
         for (const sink of sinks) sink.stop();
         sinks.clear();
+        worker.kill();
         peer.close();
     });
 });
