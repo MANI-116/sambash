@@ -1,10 +1,26 @@
 const button = document.querySelector<HTMLButtonElement>('#start')!;
+const stopButton = document.createElement('button');
+stopButton.textContent = 'Stop Microphone';
+stopButton.disabled = true;
+button.insertAdjacentElement('afterend', stopButton);
 const output = document.querySelector<HTMLPreElement>('#log')!;
 const socket = new WebSocket(location.origin.replace(/^http/, 'ws'));
 const peer = new RTCPeerConnection();
 const pendingCandidates: RTCIceCandidateInit[] = [];
 let stream: MediaStream | undefined;
 let queue = Promise.resolve();
+let stopped = false;
+
+stopButton.onclick = () => {
+    stopped = true;
+    stopButton.disabled = true;
+    button.disabled = true;
+    stream?.getTracks().forEach(track => track.stop());
+    stream = undefined;
+    peer.close();
+    socket.close();
+    document.getElementById('status')!.textContent = 'Stopped — refresh to restart';
+};
 
 type Metrics = { inferenceMs: number; processingMs: number; audioMs: number };
 const history: Metrics[] = [];
@@ -42,7 +58,7 @@ function send(message: unknown) {
 socket.onopen = () => { log('Loading speech model...'); };
 
 peer.onicecandidate = ({ candidate }) => {
-    if (candidate) send({ type: 'ice', candidate: candidate.toJSON() });
+    if (candidate && !stopped && socket.readyState === WebSocket.OPEN) send({ type: 'ice', candidate: candidate.toJSON() });
 };
 
 peer.onconnectionstatechange = () => {
@@ -54,6 +70,7 @@ socket.onmessage = ({ data }) => {
     queue = queue.then(async () => {
         const message = JSON.parse(data);
 
+        if (stopped) return;
         if (message.type === 'ready') {
             button.disabled = false;
             log('Speech model ready');
@@ -85,12 +102,17 @@ button.onclick = async () => {
 
     try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (stopped || socket.readyState !== WebSocket.OPEN) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+        }
         for (const track of stream.getAudioTracks()) {
             peer.addTrack(track, stream);
         }
 
         await peer.setLocalDescription(await peer.createOffer());
         send({ type: 'offer', sdp: peer.localDescription });
+        stopButton.disabled = false;
     } catch (error) {
         log(String(error));
         stream?.getTracks().forEach((track) => track.stop());
@@ -100,9 +122,10 @@ button.onclick = async () => {
 };
 
 socket.onclose = () => {
+    stopButton.disabled = true;
     button.disabled = true;
     stream?.getTracks().forEach((track) => track.stop());
     peer.close();
-    document.getElementById('status')!.textContent = 'Disconnected';
+    document.getElementById('status')!.textContent = stopped ? 'Stopped — refresh to restart' : 'Disconnected';
     log('Signaling closed; refresh to reconnect.');
 };
