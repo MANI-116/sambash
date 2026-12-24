@@ -14,7 +14,7 @@ function send(message: unknown) {
     socket.send(JSON.stringify(message));
 }
 
-socket.onopen = () => { button.disabled = false; };
+socket.onopen = () => { log('Loading speech model...'); };
 
 peer.onicecandidate = ({ candidate }) => {
     if (candidate) send({ type: 'ice', candidate: candidate.toJSON() });
@@ -28,7 +28,10 @@ socket.onmessage = ({ data }) => {
     queue = queue.then(async () => {
         const message = JSON.parse(data);
 
-        if (message.type === 'answer') {
+        if (message.type === 'ready') {
+            button.disabled = false;
+            log('Speech model ready');
+        } else if (message.type === 'answer') {
             await peer.setRemoteDescription(message.sdp);
             for (const candidate of pendingCandidates.splice(0)) {
                 await peer.addIceCandidate(candidate);
@@ -39,6 +42,13 @@ socket.onmessage = ({ data }) => {
             } else {
                 pendingCandidates.push(message.candidate);
             }
+        } else if (message.type === 'transcript') {
+            if (message.text) {
+                document.querySelector('#transcript')!.textContent += message.text + ' ';
+            }
+            document.querySelector('#metrics')!.textContent =
+                'Inference: ' + message.inferenceMs + ' ms | Worker round trip: ' +
+                message.processingMs + ' ms | Audio: ' + message.audioMs + ' ms';
         } else {
             log(message);
         }
