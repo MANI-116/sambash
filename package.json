@@ -4,12 +4,14 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "dev:phase2": "tsx phase2/server.ts"
   },
   "dependencies": {
     "express": "^5.1.0",
     "ws": "^8.18.0",
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "@roamhq/wrtc": "^0.8.0"
   },
   "devDependencies": {
     "typescript": "^5.8.0",
