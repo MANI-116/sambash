@@ -6,6 +6,31 @@ const pendingCandidates: RTCIceCandidateInit[] = [];
 let stream: MediaStream | undefined;
 let queue = Promise.resolve();
 
+type Metrics = { inferenceMs: number; processingMs: number; audioMs: number };
+const history: Metrics[] = [];
+
+function renderMetrics(metrics: Metrics) {
+    if (![metrics.inferenceMs, metrics.processingMs, metrics.audioMs].every(Number.isFinite)) return;
+    history.push(metrics);
+    if (history.length > 60) history.shift();
+
+    for (const key of ['inferenceMs', 'processingMs', 'audioMs'] as const) {
+        document.getElementById(key)!.textContent = metrics[key] + ' ms';
+        const svg = document.getElementById(key + '-chart')!;
+        const max = Math.max(1, ...history.map(point => point[key]));
+        const points = history.map((point, index) =>
+            (10 + index * 280 / Math.max(1, history.length - 1)) + ',' +
+            (100 - point[key] / max * 85)
+        ).join(' ');
+        svg.querySelector('polyline')!.setAttribute('points', points);
+        svg.querySelector('circle')!.setAttribute('cx', String(10 + (history.length - 1) * 280 / Math.max(1, history.length - 1)));
+        svg.querySelector('circle')!.setAttribute('cy', String(100 - metrics[key] / max * 85));
+        document.getElementById(key + '-scale')!.textContent = '0–' + max + ' ms';
+    }
+    document.getElementById('rtf')!.textContent =
+        (metrics.inferenceMs / Math.max(1, metrics.audioMs)).toFixed(2) + '×';
+}
+
 function log(message: unknown) {
     output.textContent += JSON.stringify(message) + '\n';
 }
@@ -22,6 +47,7 @@ peer.onicecandidate = ({ candidate }) => {
 
 peer.onconnectionstatechange = () => {
     log({ connection: peer.connectionState });
+    document.getElementById('status')!.textContent = peer.connectionState;
 };
 
 socket.onmessage = ({ data }) => {
@@ -31,6 +57,7 @@ socket.onmessage = ({ data }) => {
         if (message.type === 'ready') {
             button.disabled = false;
             log('Speech model ready');
+            document.getElementById('status')!.textContent = 'Model ready';
         } else if (message.type === 'answer') {
             await peer.setRemoteDescription(message.sdp);
             for (const candidate of pendingCandidates.splice(0)) {
@@ -46,9 +73,7 @@ socket.onmessage = ({ data }) => {
             if (message.text) {
                 document.querySelector('#transcript')!.textContent += message.text + ' ';
             }
-            document.querySelector('#metrics')!.textContent =
-                'Inference: ' + message.inferenceMs + ' ms | Worker round trip: ' +
-                message.processingMs + ' ms | Audio: ' + message.audioMs + ' ms';
+            renderMetrics(message);
         } else {
             log(message);
         }
@@ -78,5 +103,6 @@ socket.onclose = () => {
     button.disabled = true;
     stream?.getTracks().forEach((track) => track.stop());
     peer.close();
+    document.getElementById('status')!.textContent = 'Disconnected';
     log('Signaling closed; refresh to reconnect.');
 };
