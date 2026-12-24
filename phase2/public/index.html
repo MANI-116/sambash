@@ -8,7 +8,11 @@
 <body>
     <h1>Browser to backend audio</h1>
     <button id="start" disabled>Start microphone</button>
-    <p>Speak and observe the decoded PCM statistics.</p>
+    <p>Speak to see your transcription in three-second chunks.</p>
+    <h2>Transcript</h2>
+    <p id="transcript"></p>
+    <h2>Latency</h2>
+    <p id="metrics"></p>
     <pre id="log"></pre>
     <script src="/client.js" defer></script>
 </body>
