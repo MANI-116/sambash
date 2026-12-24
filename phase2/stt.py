@@ -3,6 +3,9 @@ import json
 import os
 import sys
 import time
+import tempfile
+from pathlib import Path
+from scipy.io.wavfile import write
 
 import numpy as np
 from scipy.signal import resample_poly
@@ -21,6 +24,12 @@ for line in sys.stdin:
         rate = request["sampleRate"]
         divisor = gcd(rate, 16000)
         audio = resample_poly(audio, 16000 // divisor, rate // divisor)
+        if os.getenv("STT_DEBUG_AUDIO") == "1":
+            debug_dir = Path(tempfile.gettempdir()) / f"sambash-audio-{os.getuid()}"
+            debug_dir.mkdir(mode=0o700, exist_ok=True)
+            path = debug_dir / "latest.wav"
+            write(str(path), 16000, audio.astype(np.float32))
+            print(f"Debug audio: {path}", file=sys.stderr, flush=True)
         started = time.perf_counter()
         segments, _ = model.transcribe(audio, language="en", beam_size=1,
                                        vad_filter=True, condition_on_previous_text=False)
