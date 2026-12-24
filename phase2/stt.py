@@ -5,7 +5,7 @@ import sys
 import time
 import tempfile
 from pathlib import Path
-from scipy.io.wavfile import write
+from scipy.io.wavfile import write, read
 
 import numpy as np
 from scipy.signal import resample_poly
@@ -14,6 +14,12 @@ from math import gcd
 
 model = WhisperModel("base.en", device=os.getenv("STT_DEVICE", "cuda"),
                      compute_type="int8")
+debug_path = None
+if os.getenv("STT_DEBUG_AUDIO") == "1":
+    debug_dir = Path(tempfile.gettempdir()) / f"sambash-audio-{os.getuid()}"
+    debug_dir.mkdir(mode=0o700, exist_ok=True)
+    debug_path = debug_dir / f"session-{time.time_ns()}.wav"
+    print(f"Debug audio: {debug_path}", file=sys.stderr, flush=True)
 print(json.dumps({"type": "ready"}), flush=True)
 
 for line in sys.stdin:
@@ -24,12 +30,15 @@ for line in sys.stdin:
         rate = request["sampleRate"]
         divisor = gcd(rate, 16000)
         audio = resample_poly(audio, 16000 // divisor, rate // divisor)
-        if os.getenv("STT_DEBUG_AUDIO") == "1":
-            debug_dir = Path(tempfile.gettempdir()) / f"sambash-audio-{os.getuid()}"
-            debug_dir.mkdir(mode=0o700, exist_ok=True)
-            path = debug_dir / "latest.wav"
-            write(str(path), 16000, audio.astype(np.float32))
-            print(f"Debug audio: {path}", file=sys.stderr, flush=True)
+        if debug_path is not None:
+            recording = audio.astype(np.float32)
+            if debug_path.exists():
+                _, previous = read(str(debug_path))
+                recording = np.concatenate((previous, recording))
+            temporary = debug_path.with_suffix(".tmp")
+            write(str(temporary), 16000, recording)
+            os.replace(temporary, debug_path)
+            print(f"Debug audio: {debug_path}", file=sys.stderr, flush=True)
         started = time.perf_counter()
         segments, _ = model.transcribe(audio, language="en", beam_size=1,
                                        vad_filter=True, condition_on_previous_text=False)
