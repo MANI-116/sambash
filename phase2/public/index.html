@@ -1,19 +1,20 @@
 <!doctype html>
 <html lang="en">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Sambash — Phase 2</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sambash | Speech lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0f172a;color:#e2e8f0;font:16px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:32px 20px}header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}h1{margin:8px 0;font-size:32px}h2{font-size:20px}h3{font-size:14px;color:#94a3b8;margin:0 0 12px}p,small{color:#94a3b8}button{background:#60a5fa;color:#0f172a;border:0;border-radius:8px;padding:12px 20px;font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:default}section,article,details{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:20px;margin-top:16px}#transcript{min-height:150px;max-height:350px;overflow:auto;white-space:pre-wrap;color:#f1f5f9;line-height:1.7;font-size:19px}#transcript:empty:before{content:"Your speech will appear here.";color:#94a3b8}.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.charts article{margin:0}strong{font-size:25px}svg{display:block;width:100%;margin-top:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}#status{color:#93c5fd}
+</style>
 </head>
-<body>
-    <h1>Browser to backend audio</h1>
-    <button id="start" disabled>Start microphone</button>
-    <p>Speak to see your transcription in three-second chunks.</p>
-    <h2>Transcript</h2>
-    <p id="transcript"></p>
-    <h2>Latency</h2>
-    <p id="metrics"></p>
-    <pre id="log"></pre>
-    <script src="/client.js" defer></script>
-</body>
-</html>
+<body><main>
+<header><div><small>SAMBASH / PHASE 2</small><h1>Live speech lab</h1><p>Local Whisper · Three-second audio chunks</p></div><button id="start" disabled>Start microphone</button></header>
+<p>Connection: <span id="status">Loading model…</span></p>
+<section><h2>Live transcript</h2><div id="transcript" role="log" aria-live="polite"></div></section>
+<h2>Performance history</h2><p>Last 60 chunks · Independent chart scales · Real-time factor: <span id="rtf">—</span></p>
+<div class="charts"><article><h3>Inference</h3><strong id="inferenceMs">—</strong><svg id="inferenceMs-chart" viewBox="0 0 300 110" role="img" aria-label="Inference history"><path d="M10 15V100H290" fill="none" stroke="#475569"/><polyline fill="none" stroke="#60a5fa" stroke-width="2.5"/><circle r="3" fill="#60a5fa"/></svg><small id="inferenceMs-scale">Waiting for samples</small></article>
+<article><h3>Worker round trip</h3><strong id="processingMs">—</strong><svg id="processingMs-chart" viewBox="0 0 300 110" role="img" aria-label="Worker round trip history"><path d="M10 15V100H290" fill="none" stroke="#475569"/><polyline fill="none" stroke="#34d399" stroke-width="2.5"/><circle r="3" fill="#34d399"/></svg><small id="processingMs-scale">Waiting for samples</small></article>
+<article><h3>Audio duration</h3><strong id="audioMs">—</strong><svg id="audioMs-chart" viewBox="0 0 300 110" role="img" aria-label="Audio duration history"><path d="M10 15V100H290" fill="none" stroke="#475569"/><polyline fill="none" stroke="#c084fc" stroke-width="2.5"/><circle r="3" fill="#c084fc"/></svg><small id="audioMs-scale">Waiting for samples</small></article></div>
+<details><summary>Connection diagnostics</summary><pre id="log"></pre></details>
+</main><script src="/client.js" defer></script></body></html>
