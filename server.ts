@@ -1,3 +1,4 @@
+import {networkInterfaces} from 'node:os';
 import express from 'express';
 import {createServer} from 'node:http';
 import {WebSocketServer,WebSocket} from 'ws';
@@ -21,4 +22,14 @@ wss.on('connection',socket=>{
  }catch{socket.send(JSON.stringify({type:'error',message:'Invalid message'}))}});
  socket.on('close',()=>{if(room){const peers=rooms.get(room);peers?.delete(socket);if(!peers?.size)rooms.delete(room)}});
 });
-server.listen(3000,'127.0.0.1',()=>console.log('http://localhost:3000'));
+server.listen(3000,'0.0.0.0',()=>{
+ console.log('Local: http://localhost:3000');
+ for(const [name,addresses] of Object.entries(networkInterfaces())){
+  for(const addr of addresses??[]){
+   if(addr.family!=='IPv4'||addr.internal)continue;
+   console.log(`Network (${name}): http://${addr.address}:3000`);
+   console.log(`Phone microphone (requires configured trusted Nginx HTTPS): https://${addr.address}:8443`);
+  }
+ }
+ console.log('Use the Wi-Fi interface address; HTTP LAN access does not enable microphone capture.');
+});
