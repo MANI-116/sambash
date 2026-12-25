@@ -143,6 +143,7 @@
                             <label class="choice"><input type="checkbox" value="fixed-2" checked>Fixed 2s</label>
                             <label class="choice"><input type="checkbox" value="fixed-3" checked>Fixed 3s</label>
                             <label class="choice wide"><input type="checkbox" value="vad" checked>Energy VAD · 500 ms pause / 5s cap</label>
+                            <label class="choice wide"><input type="checkbox" value="silero" checked>Silero VAD · 500 ms pause / 5s cap</label>
                             <label class="choice wide"><input type="checkbox" value="sliding" checked>Sliding · 3s / 500 ms overlap</label>
                             <label class="choice wide"><input type="checkbox" value="full" checked>Full recording · offline baseline</label>
                         </div>
@@ -176,7 +177,7 @@ I started speaking before the model was ready.</textarea>
         <section class="results">
             <div class="section-heading"><h2>Comparison</h2><small>Same source audio across strategies</small></div>
             <div class="cards" id="cards"></div>
-            <p class="note"><small>JiWER scoring lowercases text and removes punctuation, but does not normalize number spelling. Dataset WER is weighted by reference words. RTF is total inference time divided by source audio duration. Latency excludes network and live buffering. Full recording submits each recording in one request, retaining internal Whisper VAD and segmentation. Energy VAD is a heuristic; sliding overlap is deduplicated by exact word matching.</small></p>
+            <p class="note"><small>JiWER scoring lowercases text and removes punctuation, but does not normalize number spelling. Dataset WER is weighted by reference words. RTF is total inference time divided by source audio duration. Latency excludes network and live buffering. Full recording submits each recording in one request, retaining internal Whisper VAD and segmentation. Silero and energy VAD preserve source audio; segmentation timing is reported separately. Energy VAD is a heuristic; sliding overlap is deduplicated by exact word matching.</small></p>
         </section>
         <section class="results" id="sample-results" hidden>
             <div class="section-heading"><h2>Per-recording results</h2></div>
