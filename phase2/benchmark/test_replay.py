@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 import replay
+import chunking
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -16,6 +17,22 @@ class BenchmarkTests(unittest.TestCase):
         })
         self.assertEqual(replay.score("", "hello")["insertions"], 1)
         self.assertEqual(replay.score("hello", "")["deletions"], 1)
+
+    def test_silero_windows_preserve_source_audio(self):
+        pcm = np.zeros(48000 * 12, dtype=np.int16)
+        timestamps = [{"start": 0, "end": 32000}, {"start": 56000, "end": 176000}]
+        with patch.object(chunking, "silero_speech_timestamps", return_value=timestamps):
+            windows = chunking.get_windows(pcm, 48000, "silero")
+        self.assertEqual(windows[0], (0, 120000))
+        self.assertEqual(windows[-1][1], len(pcm))
+        self.assertTrue(all(a[1] == b[0] for a, b in zip(windows, windows[1:])))
+        self.assertTrue(all(0 < end - start <= 48000 * 5 for start, end in windows))
+
+    def test_silero_silence_preserves_audio(self):
+        pcm = np.zeros(16000 * 7, dtype=np.int16)
+        with patch.object(chunking, "silero_speech_timestamps", return_value=[]):
+            self.assertEqual(chunking.get_windows(pcm, 16000, "silero"),
+                             [(0, 80000), (80000, 112000)])
 
     def test_full_recording_submitted_as_one_chunk(self):
         pcm = np.arange(160000, dtype=np.int16)
