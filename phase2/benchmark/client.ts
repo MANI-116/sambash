@@ -1,6 +1,10 @@
-export {};
+import { encodeMonoWav } from './recording.js';
 
 const fileInput = document.querySelector<HTMLInputElement>('#wav')!;
+const recordButton = document.querySelector<HTMLButtonElement>('#record')!;
+const finishButton = document.querySelector<HTMLButtonElement>('#finish-recording')!;
+const download = document.querySelector<HTMLAnchorElement>('#download')!;
+const recordingInfo = document.querySelector<HTMLElement>('#recording-info')!;
 const preview = document.querySelector<HTMLAudioElement>('#preview')!;
 const reference = document.querySelector<HTMLTextAreaElement>('#reference')!;
 const runButton = document.querySelector<HTMLButtonElement>('#run')!;
@@ -23,26 +27,143 @@ type Card = {
 const runs = new Map<number, Card>();
 let controller: AbortController | undefined;
 let previewUrl: string | undefined;
+let selectedFile: File | undefined;
+let recordingState: 'idle' | 'requesting' | 'recording' | 'encoding' = 'idle';
+let recorder: MediaRecorder | undefined;
+let captureTimer: number | undefined;
+let captureLimit: number | undefined;
 
 function updateControls() {
-    runButton.disabled = !!controller || !fileInput.files?.length || !choices.some(choice => choice.checked);
+    const capturing = recordingState !== 'idle';
+    runButton.disabled = !!controller || capturing || !selectedFile || !choices.some(choice => choice.checked);
     stopButton.disabled = !controller;
-    fileInput.disabled = !!controller;
-    reference.disabled = !!controller;
-    choices.forEach(choice => { choice.disabled = !!controller; });
+    recordButton.disabled = !!controller || capturing;
+    finishButton.disabled = recordingState !== 'recording';
+    fileInput.disabled = !!controller || capturing;
+    reference.disabled = !!controller || capturing;
+    choices.forEach(choice => { choice.disabled = !!controller || capturing; });
+}
+
+function selectRecording(file: File) {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    selectedFile = file;
+    previewUrl = URL.createObjectURL(file);
+    preview.src = previewUrl;
+    preview.hidden = false;
+    download.href = previewUrl;
+    download.download = file.name;
+    download.hidden = false;
+    recordingInfo.textContent = file.name;
+    status.textContent = 'Recording ready. Listen, then run the comparison.';
+    updateControls();
 }
 
 fileInput.onchange = () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
     const file = fileInput.files?.[0];
-    preview.hidden = !file;
-    if (file) {
-        previewUrl = URL.createObjectURL(file);
-        preview.src = previewUrl;
-        status.textContent = 'Ready to compare.';
-    }
-    updateControls();
+    if (file) selectRecording(file);
 };
+
+function clearCaptureTimers() {
+    window.clearInterval(captureTimer);
+    window.clearTimeout(captureLimit);
+}
+
+function stopRecording() {
+    if (recorder?.state === 'recording') {
+        recordingState = 'encoding';
+        clearCaptureTimers();
+        updateControls();
+        status.textContent = 'Preparing WAV…';
+        recorder.stop();
+        recorder.stream.getTracks().forEach(track => track.stop());
+    }
+}
+
+recordButton.onclick = async () => {
+    recordingState = 'requesting';
+    preview.pause();
+    updateControls();
+    status.textContent = 'Waiting for microphone permission…';
+    let stream: MediaStream | undefined;
+
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+                noiseSuppression: true,
+                echoCancellation: true,
+                autoGainControl: true,
+            },
+        });
+
+        const capture = new MediaRecorder(stream);
+        recorder = capture;
+        const chunks: Blob[] = [];
+        let recordingFailed = false;
+        const startedAt = performance.now();
+
+        capture.ondataavailable = event => {
+            if (event.data.size) chunks.push(event.data);
+        };
+
+        capture.onerror = () => {
+            recordingFailed = true;
+            clearCaptureTimers();
+            stream?.getTracks().forEach(track => track.stop());
+            recorder = undefined;
+            recordingState = 'idle';
+            status.textContent = 'Microphone recording failed. Try again.';
+            updateControls();
+        };
+
+        capture.onstop = async () => {
+            clearCaptureTimers();
+            stream?.getTracks().forEach(track => track.stop());
+            if (recordingFailed) return;
+            recordingState = 'encoding';
+            updateControls();
+            let audioContext: AudioContext | undefined;
+
+            try {
+                const blob = new Blob(chunks, { type: capture.mimeType });
+                audioContext = new AudioContext();
+                const audio = await audioContext.decodeAudioData(await blob.arrayBuffer());
+                const wav = encodeMonoWav(audio);
+                const file = new File([wav], 'sambash-recording.wav', { type: 'audio/wav' });
+                fileInput.value = '';
+                selectRecording(file);
+                recordingInfo.textContent = audio.duration.toFixed(1) + ' seconds · ' +
+                    audio.sampleRate + ' Hz · mono WAV';
+            } catch (error) {
+                status.textContent = 'Could not decode the recording: ' + String(error);
+            } finally {
+                if (audioContext) await audioContext.close().catch(() => {});
+                recorder = undefined;
+                recordingState = 'idle';
+                updateControls();
+            }
+        };
+
+        capture.start();
+        recordingState = 'recording';
+        updateControls();
+        status.textContent = 'Recording… 0:00';
+        captureTimer = window.setInterval(() => {
+            const seconds = Math.floor((performance.now() - startedAt) / 1000);
+            status.textContent = 'Recording… ' + Math.floor(seconds / 60) + ':' +
+                String(seconds % 60).padStart(2, '0');
+        }, 250);
+        captureLimit = window.setTimeout(stopRecording, 179000);
+    } catch (error) {
+        clearCaptureTimers();
+        stream?.getTracks().forEach(track => track.stop());
+        recorder = undefined;
+        recordingState = 'idle';
+        status.textContent = 'Microphone unavailable: ' + String(error);
+        updateControls();
+    }
+};
+
+finishButton.onclick = stopRecording;
 choices.forEach(choice => { choice.onchange = updateControls; });
 
 function createCard(seconds: number) {
@@ -164,8 +285,8 @@ function encodeFile(file: File): Promise<string> {
 }
 
 runButton.onclick = async () => {
-    const file = fileInput.files?.[0];
-    if (!file || controller) return;
+    const file = selectedFile;
+    if (!file || controller || recordingState !== 'idle') return;
     if (file.size > 28 * 1024 * 1024) {
         status.textContent = 'Choose a WAV smaller than 28 MiB.';
         return;
