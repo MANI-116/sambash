@@ -23,6 +23,10 @@
         button { background: #60a5fa; color: #102039; font-weight: 700; padding: 12px 18px; border: 0; border-radius: 8px; cursor: pointer; }
         button.secondary { background: #334155; color: #e2e8f0; }
         button:disabled { opacity: .4; cursor: default; }
+        .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+        .upload-label, .compare-heading { margin-top: 22px; }
+        #download { color: #93c5fd; }
+        [hidden] { display: none !important; }
         progress { width: 100%; height: 12px; accent-color: #38bdf8; }
         #status { color: #93c5fd; margin: 10px 0; }
         .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
@@ -45,9 +49,17 @@
         </header>
         <section class="settings">
             <div>
-                <label for="wav">Reference recording (.wav)</label>
+                <h2>1. Record or upload your speech</h2>
+                <div class="controls">
+                    <button id="record">Record speech</button>
+                    <button id="finish-recording" class="secondary" disabled>Stop recording</button>
+                </div>
+                <label for="wav" class="upload-label">Or upload a WAV recording</label>
                 <input id="wav" type="file" accept=".wav,audio/wav,audio/wave">
+                <p id="recording-info">No recording selected.</p>
                 <audio id="preview" controls hidden></audio>
+                <a id="download" hidden download>Save WAV</a>
+                <h2 class="compare-heading">2. Run your configurations</h2>
                 <fieldset>
                     <legend>Chunk duration</legend>
                     <label><input type="checkbox" value="1" checked>1 second</label>
@@ -56,8 +68,8 @@
                 </fieldset>
                 <button id="run" disabled>Run comparison</button>
                 <button id="stop" class="secondary" disabled>Cancel</button>
-                <p><small>Maximum 3-minute WAV. The test runs sequentially without microphone capture or playback delays.</small></p>
-                <div id="status" role="status">Select a recording to begin.</div>
+                <p><small>Maximum 3-minute recording. Every selected window reuses the same WAV without playing it through the microphone.</small></p>
+                <div id="status" role="status">Record speech or select a WAV to begin.</div>
                 <progress id="progress" value="0" max="1"></progress>
             </div>
             <div>
