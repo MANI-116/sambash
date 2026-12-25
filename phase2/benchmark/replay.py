@@ -1,5 +1,7 @@
 """Replay the same WAV through the actual Phase 2 STT worker."""
+import ast
 import base64
+import hashlib
 import io
 import json
 import os
@@ -87,6 +89,36 @@ def transcribe(worker, pcm, rate):
     }
 
 
+def describe_worker(path):
+    """Inspect the configured worker without importing it or loading a second model."""
+    source = path.read_bytes()
+    details = {"sourceSha256": hashlib.sha256(source).hexdigest(),
+               "metadataSource": "stt.py source and environment (not runtime introspection)"}
+
+    def value(node):
+        try:
+            return ast.literal_eval(node)
+        except (ValueError, TypeError):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "os"
+                    and node.func.attr == "getenv" and len(node.args) in (1, 2)):
+                name = value(node.args[0])
+                default = value(node.args[1]) if len(node.args) == 2 else None
+                if isinstance(name, str):
+                    return os.getenv(name, default)
+            return None
+
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name) and node.func.id == "WhisperModel":
+            details["model"] = value(node.args[0]) if node.args else None
+            details["modelOptions"] = {kw.arg: value(kw.value) for kw in node.keywords if kw.arg}
+        elif isinstance(node.func, ast.Attribute) and node.func.attr == "transcribe":
+            details["transcribeOptions"] = {kw.arg: value(kw.value) for kw in node.keywords if kw.arg}
+    return details
+
+
 def replay(request):
     rate, pcm = read_audio(request["wav"])
     reference = request["reference"]
@@ -94,8 +126,10 @@ def replay(request):
     if not configurations or any(value not in CONFIGURATIONS for value in configurations):
         raise ValueError("Select at least one supported chunking configuration.")
 
-    emit("loading", audioMs=round(len(pcm) / rate * 1000), sampleRate=rate)
     worker_path = Path(__file__).resolve().parents[1] / "stt.py"
+    emit("loading", audioMs=round(len(pcm) / rate * 1000), sampleRate=rate,
+         model=describe_worker(worker_path),
+         audioSha256=hashlib.sha256(base64.b64decode(request["wav"])).hexdigest())
     environment = {**os.environ, "STT_DEBUG_AUDIO": "0"}
     with subprocess.Popen(
         [sys.executable, str(worker_path)],
