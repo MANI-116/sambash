@@ -2,7 +2,6 @@
 import base64
 import io
 import json
-import math
 import os
 import re
 import subprocess
@@ -12,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.io import wavfile
+from chunking import CONFIGURATIONS, get_windows, merge_overlap
 
 
 def emit(event_type, **payload):
@@ -90,9 +90,9 @@ def transcribe(worker, pcm, rate):
 def replay(request):
     rate, pcm = read_audio(request["wav"])
     reference = request["reference"]
-    durations = request["durations"]
-    if not durations or any(value not in (1, 2, 3) for value in durations):
-        raise ValueError("Select one or more of the supported chunk sizes: 1, 2, 3 seconds.")
+    configurations = request["configurations"]
+    if not configurations or any(value not in CONFIGURATIONS for value in configurations):
+        raise ValueError("Select at least one supported chunking configuration.")
 
     emit("loading", audioMs=round(len(pcm) / rate * 1000), sampleRate=rate)
     worker_path = Path(__file__).resolve().parents[1] / "stt.py"
@@ -108,27 +108,37 @@ def replay(request):
             emit("warming")
             transcribe(worker, pcm[:rate * 3], rate)
             emit("ready")
-            for seconds in sorted(set(durations)):
-                step = rate * seconds
-                total = math.ceil(len(pcm) / step)
-                emit("run", seconds=seconds, total=total)
-                transcripts, timings = [], []
-                for index, start in enumerate(range(0, len(pcm), step), 1):
-                    result = transcribe(worker, pcm[start:start + step], rate)
-                    transcripts.append(result["text"])
+            for configuration in dict.fromkeys(configurations):
+                windows = get_windows(pcm, rate, configuration)
+                total = len(windows)
+                emit("run", configuration=configuration, total=total)
+                text = ""
+                timings = []
+                previous_raw = ""
+                for index, (start, end) in enumerate(windows, 1):
+                    result = transcribe(worker, pcm[start:end], rate)
+                    appended = result["text"]
+                    if configuration == "sliding":
+                        appended = merge_overlap(previous_raw, appended)
+                    previous_raw = result["text"]
+                    if appended:
+                        text = " ".join(filter(None, (text, appended)))
                     timings.append(result)
-                    emit("chunk", seconds=seconds, index=index, total=total, **result)
-                text = " ".join(filter(None, transcripts))
+                    emit("chunk", configuration=configuration, index=index, total=total,
+                         startMs=round(start / rate * 1000), endMs=round(end / rate * 1000),
+                         mergedText=text, **result)
                 errors, count = word_errors(reference, text)
                 inference = sum(item["inferenceMs"] for item in timings)
                 processing = sum(item["processingMs"] for item in timings)
                 audio_ms = len(pcm) / rate * 1000
                 emit(
-                    "summary", seconds=seconds, text=text, errors=errors,
+                    "summary", configuration=configuration, text=text, errors=errors,
                     referenceWords=count, wer=round(100 * errors / count, 2) if count else None,
                     inferenceMs=round(inference / total, 1),
                     processingMs=round(processing / total, 1),
                     rtf=round(inference / audio_ms, 3), chunks=total,
+                    totalInferenceMs=inference,
+                    submittedAudioMs=sum(item["audioMs"] for item in timings),
                 )
             emit("done")
         finally:
