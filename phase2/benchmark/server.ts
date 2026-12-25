@@ -25,10 +25,10 @@ app.post('/replay', express.json({ limit: '40mb' }), (request, response) => {
         return;
     }
 
-    const { wav, reference, durations } = request.body ?? {};
+    const { wav, reference, configurations } = request.body ?? {};
     if (typeof wav !== 'string' || typeof reference !== 'string' ||
-        reference.length > 10000 || !Array.isArray(durations) ||
-        !durations.length || durations.some(value => ![1, 2, 3].includes(value))) {
+        reference.length > 10000 || !Array.isArray(configurations) ||
+        !configurations.length || configurations.some(value => !['fixed-1', 'fixed-2', 'fixed-3', 'vad', 'sliding'].includes(value))) {
         response.status(400).send('Invalid benchmark input.');
         return;
     }
@@ -76,7 +76,7 @@ app.post('/replay', express.json({ limit: '40mb' }), (request, response) => {
         }
     });
 
-    worker.stdin.end(JSON.stringify({ wav, reference, durations }));
+    worker.stdin.end(JSON.stringify({ wav, reference, configurations }));
 });
 
 app.listen(3001, '127.0.0.1', () => {
