@@ -16,11 +16,23 @@ DATASETS = {
 SEED = 42
 BUFFER = 128
 COUNTS = (10, 50, 100)
+AUDIO_COLUMNS = {"svarah": "audio_filepath", "librispeech": "audio", "ami": "audio"}
 
 
 def raw_rows(stream):
     for table in stream.iter(batch_size=1):
         yield from table.to_pylist()
+
+
+def get_audio(row, dataset_id):
+    """Resolve the known dataset-specific audio column and validate its shape."""
+    column = AUDIO_COLUMNS[dataset_id]
+    audio = row.get(column)
+    if not isinstance(audio, dict):
+        raise ValueError(f"Expected audio struct in '{column}'; available columns: {', '.join(row)}")
+    if audio.get("bytes") is None and not audio.get("path"):
+        raise ValueError(f"Audio in '{column}' has neither bytes nor a path.")
+    return audio
 
 
 def load_samples(dataset_id, count, emit):
@@ -45,6 +57,8 @@ def load_samples(dataset_id, count, emit):
     try:
         revision = HfApi().dataset_info(repo).sha
         stream = load_dataset(repo, config, split=split, revision=revision, streaming=True)
+        if stream.features and AUDIO_COLUMNS[dataset_id] not in stream.features:
+            raise ValueError(f"Missing audio column {AUDIO_COLUMNS[dataset_id]!r}; available: {list(stream.features)}")
         # Arrow tables contain the original bytes/path, bypassing every
         # Hugging Face audio decoder (including TorchCodec).
         stream = stream.with_format("arrow").shuffle(seed=SEED, buffer_size=BUFFER)
@@ -54,7 +68,7 @@ def load_samples(dataset_id, count, emit):
                               if isinstance(row.get(key), str) and row[key].strip()), None)
             if not reference:
                 continue
-            audio = row["audio"]
+            audio = get_audio(row, dataset_id)
             source = io.BytesIO(audio["bytes"]) if audio.get("bytes") is not None else audio["path"]
             samples, rate = sf.read(source, dtype="float32", always_2d=True)
             samples = samples.mean(axis=1)
