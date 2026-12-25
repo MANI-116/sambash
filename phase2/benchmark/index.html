@@ -51,6 +51,9 @@
         #run { background: var(--accent); border-color: var(--accent); }
         #run:hover:not(:disabled) { background: #294b37; }
         .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+        .source-field { display: grid; gap: 6px; margin-bottom: 16px; }
+        select { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: #fafaf8; font: inherit; color: var(--ink); }
+        .dataset-fields { display: grid; gap: 10px; margin: 14px 0; }
         .upload-label { display: block; margin: 20px 0 8px; }
         #recording-info { margin-top: 10px; color: var(--muted); font-size: 13px; }
         #download { color: var(--accent); font-size: 13px; text-underline-offset: 3px; }
@@ -102,11 +105,26 @@
         <div class="masthead"><span class="brand">sambash.</span><span>Speech lab</span></div>
         <header>
             <h1>Speech benchmark</h1>
-            <p class="muted">One recording, multiple chunking strategies.</p>
+            <p class="muted">Compare chunking on your own recordings or public speech datasets.</p>
         </header>
         <section class="settings" aria-label="Benchmark setup">
             <div>
-                <h2>Recording</h2>
+                <h2>Audio source</h2>
+                <div class="source-field">
+                    <label for="source">Test source</label>
+                    <select id="source">
+                        <option value="recording">Record or upload WAV</option>
+                        <option value="librispeech">LibriSpeech · clean speech</option>
+                        <option value="svarah">Svarah · Indian English</option>
+                        <option value="ami">AMI · meeting speech</option>
+                    </select>
+                </div>
+                <div id="dataset-fields" class="dataset-fields" hidden>
+                    <label for="sample-count">Number of recordings</label>
+                    <select id="sample-count"><option>10</option><option>50</option><option>100</option></select>
+                    <small id="dataset-note">A fixed-seed subset of the test split. First run downloads and caches audio.</small>
+                </div>
+                <div id="recording-fields">
                 <div class="controls">
                     <button id="record">Record speech</button>
                     <button id="finish-recording" class="secondary" disabled>Stop recording</button>
@@ -116,6 +134,7 @@
                 <p id="recording-info">No recording selected.</p>
                 <audio id="preview" controls hidden></audio>
                 <a id="download" hidden download>Save WAV</a>
+                </div>
                 <div class="run-panel">
                     <fieldset>
                         <legend>Chunking strategies</legend>
@@ -137,7 +156,7 @@
                 </div>
             </div>
             <div>
-                <h2><label for="reference">Expected transcript</label></h2>
+                <div id="reference-fields"><h2><label for="reference">Expected transcript</label></h2>
                 <p class="muted">Read these phrases or edit them to match your recording.</p>
                 <textarea id="reference" spellcheck="false">Hey, I like to test.
 I like to test, not to kiss.
@@ -149,19 +168,24 @@ My inference took 493 milliseconds.
 I think... we should change the buffer.
 She sells seashells by the seashore.
 I started speaking before the model was ready.</textarea>
-                <small>For a silence test, leave the expected transcript empty. Recording limit: 3 minutes.</small>
+                <small>For a silence test, leave the expected transcript empty. Recording limit: 3 minutes.</small></div>
+                <div id="dataset-reference" hidden><h2>Dataset evaluation</h2><p class="muted">Each sample has its own reference transcript. The final WER is weighted by total reference words, not an average of sample percentages.</p><p id="sample-reference" class="transcript"></p></div>
             </div>
         </section>
         <section class="results">
             <div class="section-heading"><h2>Comparison</h2><small>Same source audio across strategies</small></div>
             <div class="cards" id="cards"></div>
-            <p class="note"><small>WER ignores case and punctuation, not number spelling. RTF is total inference time divided by source audio duration. Latency excludes network and live buffering. Energy VAD is a heuristic; sliding overlap is deduplicated by exact word matching.</small></p>
+            <p class="note"><small>JiWER scoring lowercases text and removes punctuation, but does not normalize number spelling. Dataset WER is weighted by reference words. RTF is total inference time divided by source audio duration. Latency excludes network and live buffering. Energy VAD is a heuristic; sliding overlap is deduplicated by exact word matching.</small></p>
+        </section>
+        <section class="results" id="sample-results" hidden>
+            <div class="section-heading"><h2>Per-recording results</h2></div>
+            <div class="table-scroll"><table><thead><tr><th>Sample</th><th>Strategy</th><th>WER</th><th>Inference</th><th>Expected</th><th>Transcript</th></tr></thead><tbody id="sample-rows"></tbody></table></div>
         </section>
         <section class="results">
-            <div class="section-heading"><h2>Chunk results</h2></div>
+            <div class="section-heading"><h2>Chunk results</h2><small>Latest 500 chunks in the dashboard; full trace in report</small></div>
             <div class="table-scroll" id="scroll">
                 <table>
-                    <thead><tr><th>Strategy</th><th>Chunk</th><th>Source span</th><th>Audio</th><th>Inference</th><th>Processing</th><th>Transcript</th></tr></thead>
+                    <thead><tr><th>Strategy</th><th>Sample / chunk</th><th>Source span</th><th>Audio</th><th>Inference</th><th>Processing</th><th>Transcript</th></tr></thead>
                     <tbody id="rows"></tbody>
                 </table>
             </div>
