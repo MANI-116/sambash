@@ -17,6 +17,19 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(replay.score("", "hello")["insertions"], 1)
         self.assertEqual(replay.score("hello", "")["deletions"], 1)
 
+    def test_full_recording_submitted_as_one_chunk(self):
+        pcm = np.arange(160000, dtype=np.int16)
+        expected = {"text": "hello", "inferenceMs": 10, "processingMs": 12, "audioMs": 10000}
+        with patch.object(replay, "transcribe", return_value=expected) as infer, \
+                patch.object(replay, "emit"):
+            result, latencies = replay.evaluate(object(), pcm, 16000, "hello", "full")
+            infer.assert_called_once()
+            np.testing.assert_array_equal(infer.call_args.args[1], pcm)
+            self.assertEqual(result["chunks"], 1)
+            self.assertEqual(result["sourceAudioMs"], 10000)
+            self.assertEqual(result["errors"], 0)
+            self.assertEqual(latencies, [10])
+
     def test_dataset_micro_average_and_shared_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
