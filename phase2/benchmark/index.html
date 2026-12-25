@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sambash | WAV benchmark</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #0f172a; color: #e2e8f0; font: 15px system-ui, sans-serif; }
+        main { max-width: 1120px; margin: auto; padding: 36px 20px; }
+        header { margin-bottom: 26px; }
+        h1 { font-size: 32px; margin: 4px 0; letter-spacing: -1px; }
+        h2 { font-size: 18px; margin: 0 0 16px; }
+        p, small { color: #a5b4cb; }
+        section, article { background: #172337; border: 1px solid #34435a; border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+        .settings { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+        label { display: block; font-weight: 600; margin-bottom: 8px; }
+        textarea { width: 100%; min-height: 190px; resize: vertical; color: inherit; background: #0d1728; border: 1px solid #3b4d67; border-radius: 8px; padding: 12px; font: inherit; }
+        input[type=file] { max-width: 100%; color: #c5d2e5; }
+        audio { width: 100%; margin: 16px 0; }
+        fieldset { border: 0; padding: 0; margin: 16px 0; }
+        fieldset label { display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; }
+        button { background: #60a5fa; color: #102039; font-weight: 700; padding: 12px 18px; border: 0; border-radius: 8px; cursor: pointer; }
+        button.secondary { background: #334155; color: #e2e8f0; }
+        button:disabled { opacity: .4; cursor: default; }
+        progress { width: 100%; height: 12px; accent-color: #38bdf8; }
+        #status { color: #93c5fd; margin: 10px 0; }
+        .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+        article { margin: 0; min-width: 0; }
+        .metric { font-size: 28px; font-weight: 700; color: #93c5fd; }
+        .transcript { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; line-height: 1.6; min-height: 80px; }
+        canvas { width: 100%; height: 120px; display: block; }
+        .table-scroll { overflow: auto; max-height: 360px; }
+        table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+        th, td { padding: 12px; border-bottom: 1px solid #34435a; vertical-align: top; }
+        th { color: #a5b4cb; white-space: nowrap; }
+        @media (max-width: 720px) { .settings, .cards { grid-template-columns: 1fr; } main { padding: 20px 12px; } }
+    </style>
+</head>
+<body>
+    <main>
+        <header>
+            <h1>Speech benchmark</h1>
+            <p>Compare fixed-duration chunking with one identical recording and the current local Whisper worker.</p>
+        </header>
+        <section class="settings">
+            <div>
+                <label for="wav">Reference recording (.wav)</label>
+                <input id="wav" type="file" accept=".wav,audio/wav,audio/wave">
+                <audio id="preview" controls hidden></audio>
+                <fieldset>
+                    <legend>Chunk duration</legend>
+                    <label><input type="checkbox" value="1" checked>1 second</label>
+                    <label><input type="checkbox" value="2" checked>2 seconds</label>
+                    <label><input type="checkbox" value="3" checked>3 seconds</label>
+                </fieldset>
+                <button id="run" disabled>Run comparison</button>
+                <button id="stop" class="secondary" disabled>Cancel</button>
+                <p><small>Maximum 3-minute WAV. The test runs sequentially without microphone capture or playback delays.</small></p>
+                <div id="status" role="status">Select a recording to begin.</div>
+                <progress id="progress" value="0" max="1"></progress>
+            </div>
+            <div>
+                <label for="reference">Expected transcript</label>
+                <textarea id="reference" spellcheck="false">Hey, I like to test.
+I like to test, not to kiss.
+Please stop the microphone.
+I would like a glass of water.
+The server handles concurrent requests.
+WebRTC uses Opus for audio encoding.
+My inference took 493 milliseconds.
+I think... we should change the buffer.
+She sells seashells by the seashore.
+I started speaking before the model was ready.</textarea>
+                <small>Edit to match the recording exactly. Silence has an empty expected transcript.</small>
+            </div>
+        </section>
+        <section>
+            <h2>Comparison</h2>
+            <div class="cards" id="cards"></div>
+            <p><small>WER ignores punctuation and case, not number spelling. RTF = total inference time / audio duration. Charts show inference per chunk, not end-to-end latency.</small></p>
+        </section>
+        <section>
+            <h2>Live chunk results</h2>
+            <div class="table-scroll" id="scroll">
+                <table>
+                    <thead><tr><th>Window</th><th>Chunk</th><th>Audio</th><th>Inference</th><th>Processing</th><th>Transcript</th></tr></thead>
+                    <tbody id="rows"></tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+    <script src="/dashboard.js" defer></script>
+</body>
+</html>
