@@ -3,79 +3,141 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Sambash | WAV benchmark</title>
+    <title>Sambash | Speech benchmark</title>
     <style>
+        :root {
+            color-scheme: light;
+            --page: #f5f4f0;
+            --surface: #fff;
+            --ink: #242621;
+            --muted: #666a62;
+            --line: #dcded7;
+            --accent: #365c46;
+            --accent-soft: #e9efe9;
+        }
         * { box-sizing: border-box; }
-        body { margin: 0; background: #0f172a; color: #e2e8f0; font: 15px system-ui, sans-serif; }
-        main { max-width: 1120px; margin: auto; padding: 36px 20px; }
-        header { margin-bottom: 26px; }
-        h1 { font-size: 32px; margin: 4px 0; letter-spacing: -1px; }
-        h2 { font-size: 18px; margin: 0 0 16px; }
-        p, small { color: #a5b4cb; }
-        section, article { background: #172337; border: 1px solid #34435a; border-radius: 12px; padding: 20px; margin-bottom: 16px; }
-        .settings { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
-        label { display: block; font-weight: 600; margin-bottom: 8px; }
-        textarea { width: 100%; min-height: 190px; resize: vertical; color: inherit; background: #0d1728; border: 1px solid #3b4d67; border-radius: 8px; padding: 12px; font: inherit; }
-        input[type=file] { max-width: 100%; color: #c5d2e5; }
-        audio { width: 100%; margin: 16px 0; }
-        fieldset { border: 0; padding: 0; margin: 16px 0; }
-        fieldset label { display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; }
-        button { background: #60a5fa; color: #102039; font-weight: 700; padding: 12px 18px; border: 0; border-radius: 8px; cursor: pointer; }
-        button.secondary { background: #334155; color: #e2e8f0; }
-        button:disabled { opacity: .4; cursor: default; }
+        body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+        main { max-width: 1200px; margin: auto; padding: 36px 28px 64px; }
+        .masthead { display: flex; align-items: center; gap: 14px; margin-bottom: 34px; padding-bottom: 15px; border-bottom: 1px solid var(--line); }
+        .brand { font-size: 16px; font-weight: 700; letter-spacing: -.5px; }
+        .masthead span + span { color: var(--muted); font-size: 13px; padding-left: 14px; border-left: 1px solid var(--line); }
+        header { margin-bottom: 28px; }
+        h1 { font-size: clamp(28px, 4vw, 40px); font-weight: 650; line-height: 1.1; margin: 0 0 10px; letter-spacing: -1.6px; }
+        h2 { font-size: 18px; font-weight: 650; letter-spacing: -.35px; margin: 0 0 14px; }
+        p { margin: 0; }
+        small, .muted { color: var(--muted); font-size: 13px; }
+        .settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+        .settings > div { padding: 24px; min-width: 0; }
+        .settings > div + div { border-left: 1px solid var(--line); }
+        h2 label { font: inherit; }
+        label, legend { font-size: 14px; font-weight: 600; }
+        textarea { display: block; width: 100%; min-height: 270px; resize: vertical; color: var(--ink); background: #fafaf8; border: 1px solid var(--line); border-radius: 6px; padding: 13px; font: 14px/1.65 system-ui, sans-serif; margin: 12px 0 8px; }
+        input[type=file] { display: block; max-width: 100%; font: inherit; color: var(--muted); }
+        input[type=file]::file-selector-button { background: #fafaf8; color: var(--ink); border: 1px solid var(--line); border-radius: 5px; padding: 7px 10px; margin-right: 10px; cursor: pointer; }
+        audio { display: block; width: 100%; margin: 12px 0 5px; height: 44px; }
+        fieldset { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
+        legend { margin-bottom: 8px; }
+        .choices { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+        .choice { display: flex; align-items: center; gap: 8px; background: #fafaf8; border: 1px solid var(--line); border-radius: 6px; padding: 9px; font-weight: 500; cursor: pointer; font-size: 13px; }
+        .choice.wide { grid-column: 1 / -1; }
+        .choice:has(input:checked) { background: var(--accent-soft); border-color: #b6c9b8; }
+        input[type=checkbox] { margin: 0; accent-color: var(--accent); width: 15px; height: 15px; flex-shrink: 0; }
+        button { background: var(--ink); color: white; border: 1px solid var(--ink); border-radius: 6px; padding: 10px 15px; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+        button:hover:not(:disabled) { background: #40423b; }
+        button.secondary { background: white; color: var(--ink); border-color: var(--line); }
+        button.secondary:hover:not(:disabled) { background: #efefeb; }
+        button:disabled { opacity: .42; cursor: not-allowed; }
+        button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+        #run { background: var(--accent); border-color: var(--accent); }
+        #run:hover:not(:disabled) { background: #294b37; }
         .controls { display: flex; flex-wrap: wrap; gap: 8px; }
-        .upload-label, .compare-heading { margin-top: 22px; }
-        #download { color: #93c5fd; }
+        .upload-label { display: block; margin: 20px 0 8px; }
+        #recording-info { margin-top: 10px; color: var(--muted); font-size: 13px; }
+        #download { color: var(--accent); font-size: 13px; text-underline-offset: 3px; }
         [hidden] { display: none !important; }
-        progress { width: 100%; height: 12px; accent-color: #38bdf8; }
-        #status { color: #93c5fd; margin: 10px 0; }
-        .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-        article { margin: 0; min-width: 0; }
-        .metric { font-size: 28px; font-weight: 700; color: #93c5fd; }
-        .transcript { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; line-height: 1.6; min-height: 80px; }
+        .run-panel { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); }
+        #status { color: var(--muted); font-size: 13px; margin: 12px 0 8px; min-height: 20px; }
+        progress { display: block; width: 100%; height: 6px; border: 0; border-radius: 2px; accent-color: var(--accent); }
+        .results { margin-top: 36px; }
+        .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+        .section-heading h2 { margin: 0; }
+        .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+        .cards:empty { min-height: 106px; border: 1px dashed var(--line); border-radius: 8px; display: grid; place-items: center; }
+        .cards:empty::before { content: "Run a comparison to see results."; color: var(--muted); font-size: 14px; text-align: center; padding: 12px; }
+        article { min-width: 0; padding: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+        article h2 { font-size: 14px; margin: 0 0 12px; font-weight: 650; }
+        .metric { font-size: 29px; font-weight: 650; letter-spacing: -.8px; color: var(--ink); font-variant-numeric: tabular-nums; }
+        .details { color: var(--muted); font-size: 12px; margin: 8px 0 16px; min-height: 30px; }
+        .metric-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 12px 0 0; }
+        .metric-grid div { border-top: 1px solid var(--line); padding-top: 7px; min-width: 0; }
+        .metric-grid dt { color: var(--muted); font-size: 11px; }
+        .metric-grid dd { color: var(--ink); font-size: 15px; font-weight: 600; margin: 3px 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+        .chart-label, .transcript-label { font-size: 12px; font-weight: 600; margin: 14px 0 5px; color: var(--muted); }
         canvas { width: 100%; height: 120px; display: block; }
-        .table-scroll { overflow: auto; max-height: 360px; }
-        table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
-        th, td { padding: 12px; border-bottom: 1px solid #34435a; vertical-align: top; }
-        th { color: #a5b4cb; white-space: nowrap; }
-        @media (max-width: 720px) { .settings, .cards { grid-template-columns: 1fr; } main { padding: 20px 12px; } }
+        .transcript { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; line-height: 1.6; min-height: 72px; font-size: 14px; }
+        .transcript:empty::before { content: "Waiting for speech text"; color: var(--muted); }
+        .note { margin: 12px 0 0; max-width: 850px; }
+        .table-scroll { overflow: auto; max-height: 420px; border: 1px solid var(--line); border-radius: 8px; background: white; }
+        table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; font-size: 13px; }
+        th, td { padding: 11px 13px; border-bottom: 1px solid var(--line); vertical-align: top; }
+        th { background: #f7f7f4; color: var(--muted); white-space: nowrap; position: sticky; top: 0; font-weight: 600; }
+        td:not(:last-child) { white-space: nowrap; }
+        td:last-child { min-width: 200px; }
+        tbody tr:last-child td { border-bottom: 0; }
+        tbody:empty::after { content: "No chunks processed yet."; display: table-cell; padding: 14px; color: var(--muted); white-space: nowrap; }
+        @media (max-width: 900px) { .cards { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+        @media (max-width: 650px) {
+            main { padding: 22px 16px 40px; }
+            .masthead { margin-bottom: 24px; }
+            .settings, .cards { grid-template-columns: 1fr; }
+            .settings > div { padding: 18px; }
+            .settings > div + div { border-left: 0; border-top: 1px solid var(--line); }
+            .choices { grid-template-columns: repeat(3,minmax(0,1fr)); }
+            .choice { padding: 8px 6px; gap: 5px; font-size: 12px; }
+        }
     </style>
 </head>
 <body>
     <main>
+        <div class="masthead"><span class="brand">sambash.</span><span>Speech lab</span></div>
         <header>
             <h1>Speech benchmark</h1>
-            <p>Compare chunking strategies with one identical recording and the current local Whisper worker.</p>
+            <p class="muted">One recording, multiple chunking strategies.</p>
         </header>
-        <section class="settings">
+        <section class="settings" aria-label="Benchmark setup">
             <div>
-                <h2>1. Record or upload your speech</h2>
+                <h2>Recording</h2>
                 <div class="controls">
                     <button id="record">Record speech</button>
                     <button id="finish-recording" class="secondary" disabled>Stop recording</button>
                 </div>
-                <label for="wav" class="upload-label">Or upload a WAV recording</label>
+                <label for="wav" class="upload-label">Or upload a WAV file</label>
                 <input id="wav" type="file" accept=".wav,audio/wav,audio/wave">
                 <p id="recording-info">No recording selected.</p>
                 <audio id="preview" controls hidden></audio>
                 <a id="download" hidden download>Save WAV</a>
-                <h2 class="compare-heading">2. Run your configurations</h2>
-                <fieldset>
-                    <legend>Chunking strategies</legend>
-                    <label><input type="checkbox" value="fixed-1" checked>Fixed · 1s</label>
-                    <label><input type="checkbox" value="fixed-2" checked>Fixed · 2s</label>
-                    <label><input type="checkbox" value="fixed-3" checked>Fixed · 3s</label>
-                    <label><input type="checkbox" value="vad" checked>Energy VAD · 500 ms pause / 5s cap</label>
-                    <label><input type="checkbox" value="sliding" checked>Sliding · 3s / 500 ms overlap</label>
-                </fieldset>
-                <button id="run" disabled>Run comparison</button>
-                <button id="stop" class="secondary" disabled>Cancel</button>
-                <p><small>Maximum 3-minute recording. Every selected strategy reuses the same WAV without playing it through the microphone.</small></p>
-                <div id="status" role="status">Record speech or select a WAV to begin.</div>
-                <progress id="progress" value="0" max="1"></progress>
+                <div class="run-panel">
+                    <fieldset>
+                        <legend>Chunking strategies</legend>
+                        <div class="choices">
+                            <label class="choice"><input type="checkbox" value="fixed-1" checked>Fixed 1s</label>
+                            <label class="choice"><input type="checkbox" value="fixed-2" checked>Fixed 2s</label>
+                            <label class="choice"><input type="checkbox" value="fixed-3" checked>Fixed 3s</label>
+                            <label class="choice wide"><input type="checkbox" value="vad" checked>Energy VAD · 500 ms pause / 5s cap</label>
+                            <label class="choice wide"><input type="checkbox" value="sliding" checked>Sliding · 3s / 500 ms overlap</label>
+                        </div>
+                    </fieldset>
+                    <div class="controls">
+                        <button id="run" disabled>Run comparison</button>
+                        <button id="stop" class="secondary" disabled>Cancel</button>
+                    </div>
+                    <div id="status" role="status">Record speech or select a WAV to begin.</div>
+                    <progress id="progress" value="0" max="1" aria-label="Benchmark progress"></progress>
+                </div>
             </div>
             <div>
-                <label for="reference">Expected transcript</label>
+                <h2><label for="reference">Expected transcript</label></h2>
+                <p class="muted">Read these phrases or edit them to match your recording.</p>
                 <textarea id="reference" spellcheck="false">Hey, I like to test.
 I like to test, not to kiss.
 Please stop the microphone.
@@ -86,16 +148,16 @@ My inference took 493 milliseconds.
 I think... we should change the buffer.
 She sells seashells by the seashore.
 I started speaking before the model was ready.</textarea>
-                <small>Edit to match the recording exactly. Silence has an empty expected transcript.</small>
+                <small>For a silence test, leave the expected transcript empty. Recording limit: 3 minutes.</small>
             </div>
         </section>
-        <section>
-            <h2>Comparison</h2>
+        <section class="results">
+            <div class="section-heading"><h2>Comparison</h2><small>Same source audio across strategies</small></div>
             <div class="cards" id="cards"></div>
-            <p><small>WER ignores punctuation and case, not number spelling. RTF = total inference time / audio duration. Charts show inference per chunk, not end-to-end latency. Sliding windows use exact word-overlap deduplication. Energy VAD retains silence and splits at pauses; it is a heuristic, not neural VAD.</small></p>
+            <p class="note"><small>WER ignores case and punctuation, not number spelling. RTF is total inference time divided by source audio duration. Latency excludes network and live buffering. Energy VAD is a heuristic; sliding overlap is deduplicated by exact word matching.</small></p>
         </section>
-        <section>
-            <h2>Live chunk results</h2>
+        <section class="results">
+            <div class="section-heading"><h2>Chunk results</h2></div>
             <div class="table-scroll" id="scroll">
                 <table>
                     <thead><tr><th>Strategy</th><th>Chunk</th><th>Source span</th><th>Audio</th><th>Inference</th><th>Processing</th><th>Transcript</th></tr></thead>
