@@ -7,6 +7,7 @@ export type TraceEvent = {
 type RunStatus = 'pending' | 'running' | 'completed' | 'cancelled' | 'failed' | 'not-run';
 
 const settings: Record<string, object> = {
+    full: { strategy: 'full-recording', externalChunking: false },
     'fixed-1': { strategy: 'fixed', windowMs: 1000 },
     'fixed-2': { strategy: 'fixed', windowMs: 2000 },
     'fixed-3': { strategy: 'fixed', windowMs: 3000 },
