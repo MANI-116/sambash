@@ -24,7 +24,14 @@ type Card = {
     inference: number[];
 };
 
-const runs = new Map<number, Card>();
+const configurationLabels: Record<string, string> = {
+    'fixed-1': 'Fixed · 1 second',
+    'fixed-2': 'Fixed · 2 seconds',
+    'fixed-3': 'Fixed · 3 seconds',
+    vad: 'Energy VAD · pause-based',
+    sliding: 'Sliding · 3s / 0.5s overlap',
+};
+const runs = new Map<string, Card>();
 let controller: AbortController | undefined;
 let previewUrl: string | undefined;
 let selectedFile: File | undefined;
@@ -166,10 +173,10 @@ recordButton.onclick = async () => {
 finishButton.onclick = stopRecording;
 choices.forEach(choice => { choice.onchange = updateControls; });
 
-function createCard(seconds: number) {
+function createCard(configuration: string) {
     const article = document.createElement('article');
     const title = document.createElement('h2');
-    title.textContent = seconds + ' second window';
+    title.textContent = configurationLabels[configuration];
     const metric = document.createElement('div');
     metric.className = 'metric';
     metric.textContent = 'Pending';
@@ -183,7 +190,7 @@ function createCard(seconds: number) {
     transcript.className = 'transcript';
     article.append(title, metric, details, canvas, transcript);
     cards.append(article);
-    runs.set(seconds, { metric, details, canvas, transcript, inference: [] });
+    runs.set(configuration, { metric, details, canvas, transcript, inference: [] });
 }
 
 function drawGraphs() {
@@ -222,12 +229,12 @@ function drawGraphs() {
     }
 }
 
-type Event = { type: string; seconds?: number; total?: number; index?: number;
+type Event = { type: string; configuration?: string; startMs?: number; endMs?: number; mergedText?: string; totalInferenceMs?: number; submittedAudioMs?: number; total?: number; index?: number;
     audioMs?: number; inferenceMs?: number; processingMs?: number; text?: string;
-    wer?: number | null; errors?: number; referenceWords?: number; rtf?: number; message?: string };
+    wer?: number | null; errors?: number; referenceWords?: number; rtf?: number; message?: string; chunks?: number };
 
 function onEvent(event: Event) {
-    const card = runs.get(event.seconds ?? 0);
+    const card = runs.get(event.configuration ?? '');
     switch (event.type) {
         case 'loading':
             status.textContent = 'Loading Whisper — ' + (event.audioMs! / 1000).toFixed(1) + ' seconds of audio';
@@ -239,7 +246,7 @@ function onEvent(event: Event) {
             status.textContent = 'Model ready. Starting replay.';
             break;
         case 'run':
-            status.textContent = 'Running ' + event.seconds + 's windows';
+            status.textContent = 'Running ' + configurationLabels[event.configuration!];
             progress.max = event.total!;
             progress.value = 0;
             if (card) card.metric.textContent = 'Running';
@@ -247,12 +254,13 @@ function onEvent(event: Event) {
         case 'chunk': {
             if (!card) break;
             progress.value = event.index!;
-            status.textContent = event.seconds + 's windows · chunk ' + event.index + ' / ' + event.total;
+            status.textContent = configurationLabels[event.configuration!] + ' · chunk ' + event.index + ' / ' + event.total;
             card.inference.push(event.inferenceMs!);
-            if (event.text) card.transcript.textContent += event.text + ' ';
+            card.transcript.textContent = event.mergedText ?? '';
             card.details.textContent = 'Latest inference: ' + event.inferenceMs + ' ms';
             const row = rows.insertRow();
-            for (const value of [event.seconds + 's', event.index + '/' + event.total,
+            for (const value of [configurationLabels[event.configuration!], event.index + '/' + event.total,
+                event.startMs + '–' + event.endMs + ' ms',
                 event.audioMs + ' ms', event.inferenceMs + ' ms', event.processingMs + ' ms', event.text || '(no speech)']) {
                 row.insertCell().textContent = value;
             }
@@ -264,7 +272,8 @@ function onEvent(event: Event) {
             if (!card) break;
             card.metric.textContent = event.wer == null ? event.errors + ' inserted words' : event.wer + '% WER';
             card.details.textContent = 'Avg inference ' + event.inferenceMs + ' ms · Avg processing ' + event.processingMs +
-                ' ms · RTF ' + event.rtf + ' · ' + event.errors + ' errors / ' + event.referenceWords + ' words';
+                ' ms · RTF ' + event.rtf + ' · ' + event.errors + ' errors / ' + event.referenceWords + ' words' +
+                ' · ' + event.chunks + ' chunks · Total inference ' + event.totalInferenceMs + ' ms · Audio submitted ' + event.submittedAudioMs + ' ms';
             card.transcript.textContent = event.text || '(no speech)';
             break;
         case 'done':
@@ -291,14 +300,14 @@ runButton.onclick = async () => {
         status.textContent = 'Choose a WAV smaller than 28 MiB.';
         return;
     }
-    const durations = choices.filter(choice => choice.checked).map(choice => Number(choice.value));
+    const configurations = choices.filter(choice => choice.checked).map(choice => choice.value);
     controller = new AbortController();
     const signal = controller.signal;
     updateControls();
     cards.replaceChildren();
     rows.replaceChildren();
     runs.clear();
-    durations.forEach(createCard);
+    configurations.forEach(createCard);
     progress.value = 0;
     status.textContent = 'Preparing WAV…';
 
@@ -307,7 +316,7 @@ runButton.onclick = async () => {
         const response = await fetch('/replay', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ wav, durations, reference: reference.value }),
+            body: JSON.stringify({ wav, configurations, reference: reference.value }),
             signal,
         });
         if (!response.ok || !response.body) throw new Error(await response.text());
