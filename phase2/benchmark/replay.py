@@ -13,6 +13,8 @@ from pathlib import Path
 
 import numpy as np
 from scipy.io import wavfile
+from jiwer import process_words
+from dataset_loader import load_samples
 from chunking import CONFIGURATIONS, get_windows, merge_overlap
 
 
@@ -24,20 +26,15 @@ def words(text):
     return re.findall(r"\w+(?:'\w+)?", text.lower())
 
 
-def word_errors(reference, hypothesis):
-    """Levenshtein distance in words (insertions, deletions, substitutions)."""
-    expected, actual = words(reference), words(hypothesis)
-    row = list(range(len(actual) + 1))
-    for index, word in enumerate(expected, 1):
-        next_row = [index]
-        for column, other in enumerate(actual, 1):
-            next_row.append(min(
-                row[column] + 1,
-                next_row[column - 1] + 1,
-                row[column - 1] + (word != other),
-            ))
-        row = next_row
-    return row[-1], len(expected)
+def score(reference, hypothesis):
+    """Keep the existing case/punctuation normalization; use JiWER for alignment."""
+    result = process_words(" ".join(words(reference)), " ".join(words(hypothesis)))
+    return {
+        "errors": result.insertions + result.deletions + result.substitutions,
+        "referenceWords": result.hits + result.deletions + result.substitutions,
+        "insertions": result.insertions, "deletions": result.deletions,
+        "substitutions": result.substitutions,
+    }
 
 
 def read_audio(encoded):
@@ -119,17 +116,69 @@ def describe_worker(path):
     return details
 
 
+def evaluate(worker, pcm, rate, reference, configuration, sample=None):
+    windows = get_windows(pcm, rate, configuration)
+    total = len(windows)
+    labels = {"configuration": configuration}
+    if sample:
+        labels.update(sampleId=sample["sampleId"], sampleIndex=sample["sampleIndex"],
+                      sampleCount=sample["sampleCount"])
+    emit("run", total=total, **labels)
+    text = ""
+    timings = []
+    previous_raw = ""
+    for index, (start, end) in enumerate(windows, 1):
+        result = transcribe(worker, pcm[start:end], rate)
+        appended = result["text"]
+        if configuration == "sliding":
+            appended = merge_overlap(previous_raw, appended)
+        previous_raw = result["text"]
+        if appended:
+            text = " ".join(filter(None, (text, appended)))
+        timings.append(result)
+        emit("chunk", index=index, total=total, startMs=round(start / rate * 1000),
+             endMs=round(end / rate * 1000), mergedText=text, **labels, **result)
+    return {
+        **labels, "text": text, **score(reference, text),
+        "sourceAudioMs": round(len(pcm) / rate * 1000),
+        "submittedAudioMs": sum(item["audioMs"] for item in timings),
+        "totalInferenceMs": sum(item["inferenceMs"] for item in timings),
+        "totalProcessingMs": sum(item["processingMs"] for item in timings),
+        "chunks": total,
+    }, [item["inferenceMs"] for item in timings]
+
+
+def summarize(result, latencies):
+    return {
+        **result,
+        "wer": round(100 * result["errors"] / result["referenceWords"], 2)
+        if result["referenceWords"] else None,
+        "inferenceMs": round(result["totalInferenceMs"] / result["chunks"], 1),
+        "processingMs": round(result["totalProcessingMs"] / result["chunks"], 1),
+        "p95InferenceMs": int(np.percentile(latencies, 95)),
+        "rtf": round(result["totalInferenceMs"] / result["sourceAudioMs"], 3),
+    }
+
+
 def replay(request):
-    rate, pcm = read_audio(request["wav"])
-    reference = request["reference"]
-    configurations = request["configurations"]
+    configurations = list(dict.fromkeys(request["configurations"]))
     if not configurations or any(value not in CONFIGURATIONS for value in configurations):
         raise ValueError("Select at least one supported chunking configuration.")
 
+    dataset_mode = "dataset" in request
+    if dataset_mode:
+        manifest, cache = load_samples(request["dataset"], request["sampleCount"], emit)
+        samples = manifest["samples"]
+        first_pcm = np.load(cache / samples[0]["file"], allow_pickle=False)
+        first_rate = samples[0]["sampleRate"]
+        source = {"dataset": manifest["dataset"], "audioMs": sum(s["audioMs"] for s in samples)}
+    else:
+        first_rate, first_pcm = read_audio(request["wav"])
+        source = {"audioMs": round(len(first_pcm) / first_rate * 1000), "sampleRate": first_rate,
+                  "audioSha256": hashlib.sha256(base64.b64decode(request["wav"])).hexdigest()}
+
     worker_path = Path(__file__).resolve().parents[1] / "stt.py"
-    emit("loading", audioMs=round(len(pcm) / rate * 1000), sampleRate=rate,
-         model=describe_worker(worker_path),
-         audioSha256=hashlib.sha256(base64.b64decode(request["wav"])).hexdigest())
+    emit("loading", model=describe_worker(worker_path), evaluator="jiwer", **source)
     environment = {**os.environ, "STT_DEBUG_AUDIO": "0"}
     with subprocess.Popen(
         [sys.executable, str(worker_path)],
@@ -140,43 +189,38 @@ def replay(request):
             if read_result(worker)["type"] != "ready":
                 raise RuntimeError("Worker did not become ready.")
             emit("warming")
-            transcribe(worker, pcm[:rate * 3], rate)
+            transcribe(worker, first_pcm[:first_rate * 3], first_rate)
             emit("ready")
-            for configuration in dict.fromkeys(configurations):
-                windows = get_windows(pcm, rate, configuration)
-                total = len(windows)
-                emit("run", configuration=configuration, total=total)
-                text = ""
-                timings = []
-                previous_raw = ""
-                for index, (start, end) in enumerate(windows, 1):
-                    result = transcribe(worker, pcm[start:end], rate)
-                    appended = result["text"]
-                    if configuration == "sliding":
-                        appended = merge_overlap(previous_raw, appended)
-                    previous_raw = result["text"]
-                    if appended:
-                        text = " ".join(filter(None, (text, appended)))
-                    timings.append(result)
-                    emit("chunk", configuration=configuration, index=index, total=total,
-                         startMs=round(start / rate * 1000), endMs=round(end / rate * 1000),
-                         mergedText=text, **result)
-                errors, count = word_errors(reference, text)
-                inference = sum(item["inferenceMs"] for item in timings)
-                processing = sum(item["processingMs"] for item in timings)
-                audio_ms = len(pcm) / rate * 1000
-                emit(
-                    "summary", configuration=configuration, text=text, errors=errors,
-                    referenceWords=count, wer=round(100 * errors / count, 2) if count else None,
-                    inferenceMs=round(inference / total, 1),
-                    processingMs=round(processing / total, 1),
-                    rtf=round(inference / audio_ms, 3), chunks=total,
-                    totalInferenceMs=inference,
-                    submittedAudioMs=sum(item["audioMs"] for item in timings),
-                )
+            if not dataset_mode:
+                for configuration in configurations:
+                    result, latencies = evaluate(worker, first_pcm, first_rate, request["reference"], configuration)
+                    emit("summary", **summarize(result, latencies))
+            else:
+                counters = ("errors", "referenceWords", "insertions", "deletions", "substitutions",
+                            "sourceAudioMs", "submittedAudioMs", "totalInferenceMs", "totalProcessingMs", "chunks")
+                totals = {c: {key: 0 for key in counters} for c in configurations}
+                times = {c: [] for c in configurations}
+                for index, sample in enumerate(samples, 1):
+                    pcm = np.load(cache / sample["file"], allow_pickle=False)
+                    public = {key: value for key, value in sample.items() if key != "file"}
+                    public.update(sampleIndex=index, sampleCount=len(samples))
+                    emit("sample", **public)
+                    for configuration in configurations:
+                        result, latencies = evaluate(worker, pcm, sample["sampleRate"],
+                                                     sample["reference"], configuration, public)
+                        for key in counters:
+                            totals[configuration][key] += result[key]
+                        times[configuration].extend(latencies)
+                        aggregate = summarize(totals[configuration], times[configuration])
+                        emit("sample-summary", **summarize(result, latencies), reference=sample["reference"],
+                             aggregate=aggregate)
+                for configuration in configurations:
+                    emit("summary", configuration=configuration, sampleCount=len(samples),
+                         **summarize(totals[configuration], times[configuration]))
             emit("done")
         finally:
             worker.terminate()
+
 
 
 if __name__ == "__main__":
