@@ -38,6 +38,7 @@ type Card = {
 
 const configurationLabels: Record<string, string> = {
     full: 'Full recording · baseline',
+    silero: 'Silero VAD · pause-based',
     'fixed-1': 'Fixed · 1 second',
     'fixed-2': 'Fixed · 2 seconds',
     'fixed-3': 'Fixed · 3 seconds',
@@ -347,6 +348,7 @@ function onEvent(event: Event) {
                 ['Insertions / deletions / substitutions', String(event.insertions) + ' / ' + String(event.deletions) + ' / ' + String(event.substitutions)],
                 ...(event.sampleCount ? [['Recordings', String(event.sampleCount)]] : []),
                 ['Total inference', event.totalInferenceMs + ' ms'],
+                ['Segmentation', String(event.segmentationMs ?? 0) + ' ms'],
                 ['Real-time factor', String(event.rtf)],
                 ['Word errors', event.errors + ' / ' + event.referenceWords],
                 ['Chunks', String(event.chunks)],
