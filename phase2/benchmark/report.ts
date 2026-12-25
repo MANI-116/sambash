@@ -8,6 +8,7 @@ type RunStatus = 'pending' | 'running' | 'completed' | 'cancelled' | 'failed' | 
 
 const settings: Record<string, object> = {
     full: { strategy: 'full-recording', externalChunking: false },
+    silero: { strategy: 'silero-vad', threshold: 0.5, silenceMs: 500, minMs: 1000, maxMs: 5000, speechPadMs: 0, detectorSampleRate: 16000, preservesSilence: true, backend: 'faster-whisper bundled Silero CPU ONNX' },
     'fixed-1': { strategy: 'fixed', windowMs: 1000 },
     'fixed-2': { strategy: 'fixed', windowMs: 2000 },
     'fixed-3': { strategy: 'fixed', windowMs: 3000 },
