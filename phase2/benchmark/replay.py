@@ -1,0 +1,143 @@
+"""Replay the same WAV through the actual Phase 2 STT worker."""
+import base64
+import io
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+from scipy.io import wavfile
+
+
+def emit(event_type, **payload):
+    print(json.dumps({"type": event_type, **payload}), flush=True)
+
+
+def words(text):
+    return re.findall(r"\w+(?:'\w+)?", text.lower())
+
+
+def word_errors(reference, hypothesis):
+    """Levenshtein distance in words (insertions, deletions, substitutions)."""
+    expected, actual = words(reference), words(hypothesis)
+    row = list(range(len(actual) + 1))
+    for index, word in enumerate(expected, 1):
+        next_row = [index]
+        for column, other in enumerate(actual, 1):
+            next_row.append(min(
+                row[column] + 1,
+                next_row[column - 1] + 1,
+                row[column - 1] + (word != other),
+            ))
+        row = next_row
+    return row[-1], len(expected)
+
+
+def read_audio(encoded):
+    rate, audio = wavfile.read(io.BytesIO(base64.b64decode(encoded, validate=True)))
+    if rate <= 0 or len(audio) == 0 or len(audio) / rate > 180:
+        raise ValueError("Choose a non-empty WAV no longer than 3 minutes.")
+    if audio.dtype.kind == "f":
+        normalized = audio.astype(np.float32)
+    elif audio.dtype.kind == "u":
+        midpoint = 2 ** (audio.dtype.itemsize * 8 - 1)
+        normalized = (audio.astype(np.float32) - midpoint) / midpoint
+    elif audio.dtype.kind == "i":
+        normalized = audio.astype(np.float32) / (2 ** (audio.dtype.itemsize * 8 - 1))
+    else:
+        raise ValueError("Unsupported WAV sample format.")
+    if normalized.ndim == 2:
+        normalized = normalized.mean(axis=1)
+    if normalized.ndim != 1 or not np.isfinite(normalized).all():
+        raise ValueError("Invalid audio samples.")
+    pcm = np.clip(np.rint(normalized * 32768), -32768, 32767).astype("<i2")
+    return rate, pcm
+
+
+def read_result(worker):
+    line = worker.stdout.readline()
+    if not line:
+        raise RuntimeError("STT worker exited. Check server logs for CUDA errors.")
+    result = json.loads(line)
+    if result["type"] == "error":
+        raise RuntimeError(result["message"])
+    return result
+
+
+def transcribe(worker, pcm, rate):
+    started = time.perf_counter()
+    worker.stdin.write(json.dumps({
+        "pcm": base64.b64encode(pcm.tobytes()).decode("ascii"),
+        "sampleRate": rate,
+    }) + "\n")
+    worker.stdin.flush()
+    result = read_result(worker)
+    if result["type"] != "transcript":
+        raise RuntimeError("Unexpected worker response.")
+    return {
+        "text": result["text"],
+        "inferenceMs": result["inferenceMs"],
+        "processingMs": round((time.perf_counter() - started) * 1000),
+        "audioMs": round(len(pcm) / rate * 1000),
+    }
+
+
+def replay(request):
+    rate, pcm = read_audio(request["wav"])
+    reference = request["reference"]
+    durations = request["durations"]
+    if not durations or any(value not in (1, 2, 3) for value in durations):
+        raise ValueError("Select one or more of the supported chunk sizes: 1, 2, 3 seconds.")
+
+    emit("loading", audioMs=round(len(pcm) / rate * 1000), sampleRate=rate)
+    worker_path = Path(__file__).resolve().parents[1] / "stt.py"
+    environment = {**os.environ, "STT_DEBUG_AUDIO": "0"}
+    with subprocess.Popen(
+        [sys.executable, str(worker_path)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        text=True, bufsize=1, env=environment,
+    ) as worker:
+        try:
+            if read_result(worker)["type"] != "ready":
+                raise RuntimeError("Worker did not become ready.")
+            emit("warming")
+            transcribe(worker, pcm[:rate * 3], rate)
+            emit("ready")
+            for seconds in sorted(set(durations)):
+                step = rate * seconds
+                total = math.ceil(len(pcm) / step)
+                emit("run", seconds=seconds, total=total)
+                transcripts, timings = [], []
+                for index, start in enumerate(range(0, len(pcm), step), 1):
+                    result = transcribe(worker, pcm[start:start + step], rate)
+                    transcripts.append(result["text"])
+                    timings.append(result)
+                    emit("chunk", seconds=seconds, index=index, total=total, **result)
+                text = " ".join(filter(None, transcripts))
+                errors, count = word_errors(reference, text)
+                inference = sum(item["inferenceMs"] for item in timings)
+                processing = sum(item["processingMs"] for item in timings)
+                audio_ms = len(pcm) / rate * 1000
+                emit(
+                    "summary", seconds=seconds, text=text, errors=errors,
+                    referenceWords=count, wer=round(100 * errors / count, 2) if count else None,
+                    inferenceMs=round(inference / total, 1),
+                    processingMs=round(processing / total, 1),
+                    rtf=round(inference / audio_ms, 3), chunks=total,
+                )
+            emit("done")
+        finally:
+            worker.terminate()
+
+
+if __name__ == "__main__":
+    try:
+        replay(json.load(sys.stdin))
+    except Exception as error:
+        emit("error", message=str(error))
+        sys.exit(1)
