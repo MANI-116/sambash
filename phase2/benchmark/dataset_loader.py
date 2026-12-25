@@ -18,8 +18,13 @@ BUFFER = 128
 COUNTS = (10, 50, 100)
 
 
+def raw_rows(stream):
+    for table in stream.iter(batch_size=1):
+        yield from table.to_pylist()
+
+
 def load_samples(dataset_id, count, emit):
-    from datasets import Audio, load_dataset
+    from datasets import load_dataset
     from huggingface_hub import HfApi
     import soundfile as sf
 
@@ -40,10 +45,11 @@ def load_samples(dataset_id, count, emit):
     try:
         revision = HfApi().dataset_info(repo).sha
         stream = load_dataset(repo, config, split=split, revision=revision, streaming=True)
-        stream = stream.cast_column("audio", Audio(decode=False))
-        stream = stream.shuffle(seed=SEED, buffer_size=BUFFER)
+        # Arrow tables contain the original bytes/path, bypassing every
+        # Hugging Face audio decoder (including TorchCodec).
+        stream = stream.with_format("arrow").shuffle(seed=SEED, buffer_size=BUFFER)
         rows = []
-        for row in stream:
+        for row in raw_rows(stream):
             reference = next((row[key] for key in ("text", "sentence", "transcript", "transcription", "normalized_text")
                               if isinstance(row.get(key), str) and row[key].strip()), None)
             if not reference:
@@ -75,8 +81,11 @@ def load_samples(dataset_id, count, emit):
         if len(rows) != count:
             raise ValueError(f"Only {len(rows)} valid samples found; expected {count}.")
     except Exception as error:
+        message = str(error).lower()
+        auth_error = any(word in message for word in
+                         ("gated", "401", "403", "unauthorized", "forbidden", "authenticated"))
         tip = (" Accept the dataset terms and authenticate via HF_TOKEN or hf auth login."
-               if dataset_id == "svarah" else "")
+               if dataset_id == "svarah" and auth_error else "")
         raise RuntimeError(f"Could not load {repo}: {error}.{tip}") from error
 
     metadata = {"id": dataset_id, "repository": repo, "config": config, "split": split,
