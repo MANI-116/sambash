@@ -2,7 +2,7 @@
 import re
 import numpy as np
 
-CONFIGURATIONS = ("fixed-1", "fixed-2", "fixed-3", "vad", "sliding")
+CONFIGURATIONS = ("fixed-1", "fixed-2", "fixed-3", "vad", "sliding", "full")
 
 
 def fixed_windows(length, rate, seconds):
@@ -64,6 +64,8 @@ def vad_windows(pcm, rate):
 
 
 def get_windows(pcm, rate, configuration):
+    if configuration == "full":
+        return [(0, len(pcm))] if len(pcm) else []
     if configuration == "vad":
         return vad_windows(pcm, rate)
     if configuration == "sliding":
