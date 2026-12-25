@@ -117,7 +117,9 @@ def describe_worker(path):
 
 
 def evaluate(worker, pcm, rate, reference, configuration, sample=None):
+    segmentation_started = time.perf_counter()
     windows = get_windows(pcm, rate, configuration)
+    segmentation_ms = round((time.perf_counter() - segmentation_started) * 1000)
     total = len(windows)
     labels = {"configuration": configuration}
     if sample:
@@ -144,7 +146,7 @@ def evaluate(worker, pcm, rate, reference, configuration, sample=None):
         "submittedAudioMs": sum(item["audioMs"] for item in timings),
         "totalInferenceMs": sum(item["inferenceMs"] for item in timings),
         "totalProcessingMs": sum(item["processingMs"] for item in timings),
-        "chunks": total,
+        "chunks": total, "segmentationMs": segmentation_ms,
     }, [item["inferenceMs"] for item in timings]
 
 
@@ -197,7 +199,7 @@ def replay(request):
                     emit("summary", **summarize(result, latencies))
             else:
                 counters = ("errors", "referenceWords", "insertions", "deletions", "substitutions",
-                            "sourceAudioMs", "submittedAudioMs", "totalInferenceMs", "totalProcessingMs", "chunks")
+                            "sourceAudioMs", "submittedAudioMs", "totalInferenceMs", "totalProcessingMs", "chunks", "segmentationMs")
                 totals = {c: {key: 0 for key in counters} for c in configurations}
                 times = {c: [] for c in configurations}
                 for index, sample in enumerate(samples, 1):
