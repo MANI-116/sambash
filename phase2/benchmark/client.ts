@@ -37,6 +37,7 @@ type Card = {
 };
 
 const configurationLabels: Record<string, string> = {
+    full: 'Full recording · baseline',
     'fixed-1': 'Fixed · 1 second',
     'fixed-2': 'Fixed · 2 seconds',
     'fixed-3': 'Fixed · 3 seconds',
