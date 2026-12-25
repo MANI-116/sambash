@@ -180,7 +180,8 @@ function createCard(configuration: string) {
     const metric = document.createElement('div');
     metric.className = 'metric';
     metric.textContent = 'Pending';
-    const details = document.createElement('p');
+    const details = document.createElement('div');
+    details.className = 'details';
     details.textContent = 'Waiting for replay';
     const canvas = document.createElement('canvas');
     canvas.width = 320;
@@ -188,7 +189,13 @@ function createCard(configuration: string) {
     canvas.setAttribute('aria-label', 'Inference latency by chunk');
     const transcript = document.createElement('div');
     transcript.className = 'transcript';
-    article.append(title, metric, details, canvas, transcript);
+    const chartLabel = document.createElement('div');
+    chartLabel.className = 'chart-label';
+    chartLabel.textContent = 'Inference per chunk';
+    const transcriptLabel = document.createElement('div');
+    transcriptLabel.className = 'transcript-label';
+    transcriptLabel.textContent = 'Transcript';
+    article.append(title, metric, details, chartLabel, canvas, transcriptLabel, transcript);
     cards.append(article);
     runs.set(configuration, { metric, details, canvas, transcript, inference: [] });
 }
@@ -199,17 +206,17 @@ function drawGraphs() {
         const context = card.canvas.getContext('2d')!;
         const { width, height } = card.canvas;
         context.clearRect(0, 0, width, height);
-        context.strokeStyle = '#34435a';
+        context.strokeStyle = '#dcded7';
         context.beginPath();
         context.moveTo(35, 10);
         context.lineTo(35, height - 18);
         context.lineTo(width - 10, height - 18);
         context.stroke();
-        context.fillStyle = '#a5b4cb';
+        context.fillStyle = '#666a62';
         context.font = '11px system-ui';
         context.fillText(Math.round(max) + ' ms', 0, 9);
         context.fillText('0', 16, height - 18);
-        context.strokeStyle = '#60a5fa';
+        context.strokeStyle = '#365c46';
         context.lineWidth = 2;
         card.inference.forEach((value, index) => {
             const x = 35 + index * (width - 45) / Math.max(1, card.inference.length - 1);
@@ -222,7 +229,7 @@ function drawGraphs() {
             }
             if (index === card.inference.length - 1) context.stroke();
             if (card.inference.length === 1) {
-                context.fillStyle = '#60a5fa';
+                context.fillStyle = '#365c46';
                 context.fillRect(x - 2, y - 2, 4, 4);
             }
         });
@@ -271,9 +278,27 @@ function onEvent(event: Event) {
         case 'summary':
             if (!card) break;
             card.metric.textContent = event.wer == null ? event.errors + ' inserted words' : event.wer + '% WER';
-            card.details.textContent = 'Avg inference ' + event.inferenceMs + ' ms · Avg processing ' + event.processingMs +
-                ' ms · RTF ' + event.rtf + ' · ' + event.errors + ' errors / ' + event.referenceWords + ' words' +
-                ' · ' + event.chunks + ' chunks · Total inference ' + event.totalInferenceMs + ' ms · Audio submitted ' + event.submittedAudioMs + ' ms';
+            const grid = document.createElement('dl');
+            grid.className = 'metric-grid';
+            const values = [
+                ['Avg inference', event.inferenceMs + ' ms'],
+                ['Avg processing', event.processingMs + ' ms'],
+                ['Total inference', event.totalInferenceMs + ' ms'],
+                ['Real-time factor', String(event.rtf)],
+                ['Word errors', event.errors + ' / ' + event.referenceWords],
+                ['Chunks', String(event.chunks)],
+                ['Audio submitted', event.submittedAudioMs + ' ms'],
+            ];
+            for (const [label, value] of values) {
+                const item = document.createElement('div');
+                const term = document.createElement('dt');
+                const definition = document.createElement('dd');
+                term.textContent = label;
+                definition.textContent = value;
+                item.append(term, definition);
+                grid.append(item);
+            }
+            card.details.replaceChildren(grid);
             card.transcript.textContent = event.text || '(no speech)';
             break;
         case 'done':
