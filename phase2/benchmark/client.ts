@@ -1,4 +1,5 @@
 import { encodeMonoWav } from './recording.js';
+import { BenchmarkReport, type TraceEvent } from './report.js';
 
 const fileInput = document.querySelector<HTMLInputElement>('#wav')!;
 const recordButton = document.querySelector<HTMLButtonElement>('#record')!;
@@ -8,6 +9,7 @@ const recordingInfo = document.querySelector<HTMLElement>('#recording-info')!;
 const preview = document.querySelector<HTMLAudioElement>('#preview')!;
 const reference = document.querySelector<HTMLTextAreaElement>('#reference')!;
 const runButton = document.querySelector<HTMLButtonElement>('#run')!;
+const reportButton = document.querySelector<HTMLButtonElement>('#report')!;
 const stopButton = document.querySelector<HTMLButtonElement>('#stop')!;
 const status = document.querySelector<HTMLElement>('#status')!;
 const progress = document.querySelector<HTMLProgressElement>('#progress')!;
@@ -33,6 +35,7 @@ const configurationLabels: Record<string, string> = {
 };
 const runs = new Map<string, Card>();
 let controller: AbortController | undefined;
+let report: BenchmarkReport | undefined;
 let previewUrl: string | undefined;
 let selectedFile: File | undefined;
 let recordingState: 'idle' | 'requesting' | 'recording' | 'encoding' = 'idle';
@@ -44,6 +47,7 @@ function updateControls() {
     const capturing = recordingState !== 'idle';
     runButton.disabled = !!controller || capturing || !selectedFile || !choices.some(choice => choice.checked);
     stopButton.disabled = !controller;
+    reportButton.disabled = !report;
     recordButton.disabled = !!controller || capturing;
     finishButton.disabled = recordingState !== 'recording';
     fileInput.disabled = !!controller || capturing;
@@ -236,7 +240,7 @@ function drawGraphs() {
     }
 }
 
-type Event = { type: string; configuration?: string; startMs?: number; endMs?: number; mergedText?: string; totalInferenceMs?: number; submittedAudioMs?: number; total?: number; index?: number;
+type Event = TraceEvent & { type: string; configuration?: string; startMs?: number; endMs?: number; mergedText?: string; totalInferenceMs?: number; submittedAudioMs?: number; total?: number; index?: number;
     audioMs?: number; inferenceMs?: number; processingMs?: number; text?: string;
     wer?: number | null; errors?: number; referenceWords?: number; rtf?: number; message?: string; chunks?: number };
 
@@ -326,6 +330,7 @@ runButton.onclick = async () => {
         return;
     }
     const configurations = choices.filter(choice => choice.checked).map(choice => choice.value);
+    report = new BenchmarkReport(file, reference.value, configurations);
     controller = new AbortController();
     const signal = controller.signal;
     updateControls();
@@ -358,21 +363,35 @@ runButton.onclick = async () => {
                 for (const line of lines) {
                     if (!line.trim()) continue;
                     const event: Event = JSON.parse(line);
+                    report.record(event);
                     onEvent(event);
                     if (event.type === 'done') done = true;
                 }
             }
             if (!done) throw new Error('Replay ended before completion.');
+            report.finish('completed');
         } finally {
             await reader.cancel().catch(() => {});
         }
     } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        report.finish(signal.aborted ? 'cancelled' : 'failed', signal.aborted ? null : message);
         status.textContent = signal.aborted ? 'Cancelled.' : String(error);
     } finally {
         controller = undefined;
         updateControls();
     }
 };
+reportButton.onclick = () => {
+    if (!report) return;
+    const url = URL.createObjectURL(new Blob([report.serialize()], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'sambash-benchmark-' + report.startedAt.replace(/[:.]/g, '-') + '.json';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
 stopButton.onclick = () => controller?.abort();
 drawGraphs();
 updateControls();
