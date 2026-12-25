@@ -2,7 +2,7 @@
 import re
 import numpy as np
 
-CONFIGURATIONS = ("fixed-1", "fixed-2", "fixed-3", "vad", "sliding", "full")
+CONFIGURATIONS = ("fixed-1", "fixed-2", "fixed-3", "vad", "sliding", "full", "silero")
 
 
 def fixed_windows(length, rate, seconds):
@@ -63,7 +63,45 @@ def vad_windows(pcm, rate):
     return windows
 
 
+def silero_speech_timestamps(pcm, rate):
+    """Reuse Faster Whisper's bundled CPU/ONNX Silero model (no PyTorch)."""
+    from math import gcd
+    from scipy.signal import resample_poly
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    audio = pcm.astype(np.float32) / 32768.0
+    if rate != 16000:
+        divisor = gcd(rate, 16000)
+        audio = resample_poly(audio, 16000 // divisor, rate // divisor)
+    options = VadOptions(threshold=0.5, min_silence_duration_ms=500,
+                         min_speech_duration_ms=0, speech_pad_ms=0)
+    return get_speech_timestamps(audio, options)
+
+
+def silero_windows(pcm, rate):
+    """Use Silero speech boundaries, retaining all audio and the energy VAD's limits."""
+    if not len(pcm):
+        return []
+    timestamps = silero_speech_timestamps(pcm, rate)
+    # A boundary becomes available after the 500 ms silence interval.
+    # Convert the model's 16 kHz timestamps to original source samples.
+    candidates = [min(len(pcm), round(segment["end"] * rate / 16000) + round(rate * 0.5))
+                  for segment in timestamps]
+    windows = []
+    start = 0
+    for boundary in sorted(set(candidates + [len(pcm)])):
+        while boundary - start > rate * 5:
+            windows.append((start, start + rate * 5))
+            start += rate * 5
+        if boundary > start and (boundary - start >= rate or boundary == len(pcm)):
+            windows.append((start, boundary))
+            start = boundary
+    return windows
+
+
 def get_windows(pcm, rate, configuration):
+    if configuration == "silero":
+        return silero_windows(pcm, rate)
     if configuration == "full":
         return [(0, len(pcm))] if len(pcm) else []
     if configuration == "vad":
