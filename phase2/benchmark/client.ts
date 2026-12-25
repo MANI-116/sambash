@@ -1,6 +1,16 @@
 import { encodeMonoWav } from './recording.js';
 import { BenchmarkReport, type TraceEvent } from './report.js';
 
+const source = document.querySelector<HTMLSelectElement>('#source')!;
+const sampleCount = document.querySelector<HTMLSelectElement>('#sample-count')!;
+const datasetFields = document.querySelector<HTMLElement>('#dataset-fields')!;
+const datasetNote = document.querySelector<HTMLElement>('#dataset-note')!;
+const recordingFields = document.querySelector<HTMLElement>('#recording-fields')!;
+const referenceFields = document.querySelector<HTMLElement>('#reference-fields')!;
+const datasetReference = document.querySelector<HTMLElement>('#dataset-reference')!;
+const sampleReference = document.querySelector<HTMLElement>('#sample-reference')!;
+const sampleResults = document.querySelector<HTMLElement>('#sample-results')!;
+const sampleRows = document.querySelector<HTMLTableSectionElement>('#sample-rows')!;
 const fileInput = document.querySelector<HTMLInputElement>('#wav')!;
 const recordButton = document.querySelector<HTMLButtonElement>('#record')!;
 const finishButton = document.querySelector<HTMLButtonElement>('#finish-recording')!;
@@ -45,7 +55,17 @@ let captureLimit: number | undefined;
 
 function updateControls() {
     const capturing = recordingState !== 'idle';
-    runButton.disabled = !!controller || capturing || !selectedFile || !choices.some(choice => choice.checked);
+    const isDataset = source.value !== 'recording';
+    runButton.disabled = !!controller || capturing || (!isDataset && !selectedFile) || !choices.some(choice => choice.checked);
+    source.disabled = !!controller || capturing;
+    sampleCount.disabled = !!controller || capturing;
+    datasetFields.hidden = !isDataset;
+    recordingFields.hidden = isDataset;
+    referenceFields.hidden = isDataset;
+    datasetReference.hidden = !isDataset;
+    datasetNote.textContent = source.value === 'svarah'
+        ? 'Requires Svarah access approval and Hugging Face login. Cached after first download.'
+        : 'Fixed-seed test subset. First run downloads and caches audio.';
     stopButton.disabled = !controller;
     reportButton.disabled = !report;
     recordButton.disabled = !!controller || capturing;
@@ -54,6 +74,12 @@ function updateControls() {
     reference.disabled = !!controller || capturing;
     choices.forEach(choice => { choice.disabled = !!controller || capturing; });
 }
+
+source.onchange = () => {
+    status.textContent = source.value === 'recording' ? 'Record speech or select a WAV.' : 'Select strategies and run the dataset benchmark.';
+    updateControls();
+};
+sampleCount.onchange = updateControls;
 
 function selectRecording(file: File) {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -205,7 +231,7 @@ function createCard(configuration: string) {
 }
 
 function drawGraphs() {
-    const max = Math.max(100, ...Array.from(runs.values()).flatMap(card => card.inference));
+    const max = Array.from(runs.values()).reduce((maximum, card) => card.inference.reduce((m, v) => Math.max(m, v), maximum), 100);
     for (const card of runs.values()) {
         const context = card.canvas.getContext('2d')!;
         const { width, height } = card.canvas;
@@ -242,22 +268,37 @@ function drawGraphs() {
 
 type Event = TraceEvent & { type: string; configuration?: string; startMs?: number; endMs?: number; mergedText?: string; totalInferenceMs?: number; submittedAudioMs?: number; total?: number; index?: number;
     audioMs?: number; inferenceMs?: number; processingMs?: number; text?: string;
+    sampleId?: string; sampleIndex?: number; sampleCount?: number; reference?: string; aggregate?: Event;
     wer?: number | null; errors?: number; referenceWords?: number; rtf?: number; message?: string; chunks?: number };
 
 function onEvent(event: Event) {
     const card = runs.get(event.configuration ?? '');
     switch (event.type) {
+        case 'dataset-loading':
+            status.textContent = 'Downloading dataset metadata and samples…';
+            break;
+        case 'dataset-progress':
+            status.textContent = 'Preparing dataset: ' + event.loaded + ' / ' + event.requested;
+            progress.max = Number(event.requested);
+            progress.value = Number(event.loaded);
+            break;
+        case 'dataset-ready':
+            status.textContent = event.cached ? 'Using cached dataset.' : 'Dataset cached.';
+            break;
+        case 'sample':
+            sampleReference.textContent = 'Sample ' + event.sampleIndex + ' / ' + event.sampleCount + '\n' + event.reference;
+            break;
         case 'loading':
             status.textContent = 'Loading Whisper — ' + (event.audioMs! / 1000).toFixed(1) + ' seconds of audio';
             break;
         case 'warming':
-            status.textContent = 'Warming up GPU (excluded from results)…';
+            status.textContent = 'Warming up model (excluded from results)…';
             break;
         case 'ready':
             status.textContent = 'Model ready. Starting replay.';
             break;
         case 'run':
-            status.textContent = 'Running ' + configurationLabels[event.configuration!];
+            status.textContent = (event.sampleId ? 'Sample ' + event.sampleIndex + '/' + event.sampleCount + ' · ' : '') + 'Running ' + configurationLabels[event.configuration!];
             progress.max = event.total!;
             progress.value = 0;
             if (card) card.metric.textContent = 'Running';
@@ -265,18 +306,32 @@ function onEvent(event: Event) {
         case 'chunk': {
             if (!card) break;
             progress.value = event.index!;
-            status.textContent = configurationLabels[event.configuration!] + ' · chunk ' + event.index + ' / ' + event.total;
+            status.textContent = (event.sampleId ? 'Sample ' + event.sampleIndex + '/' + event.sampleCount + ' · ' : '') + configurationLabels[event.configuration!] + ' · chunk ' + event.index + ' / ' + event.total;
             card.inference.push(event.inferenceMs!);
             card.transcript.textContent = event.mergedText ?? '';
             card.details.textContent = 'Latest inference: ' + event.inferenceMs + ' ms';
             const row = rows.insertRow();
-            for (const value of [configurationLabels[event.configuration!], event.index + '/' + event.total,
+            for (const value of [configurationLabels[event.configuration!], (event.sampleId ? event.sampleId + ' · ' : '') + event.index + '/' + event.total,
                 event.startMs + '–' + event.endMs + ' ms',
                 event.audioMs + ' ms', event.inferenceMs + ' ms', event.processingMs + ' ms', event.text || '(no speech)']) {
                 row.insertCell().textContent = value;
             }
+            if (rows.rows.length > 500) rows.deleteRow(0);
             scroll.scrollTop = scroll.scrollHeight;
+            if (card.inference.length > 500) card.inference.shift();
             drawGraphs();
+            break;
+        }
+        case 'sample-summary': {
+            if (!card) break;
+            const row = sampleRows.insertRow();
+            for (const value of [event.sampleId!, configurationLabels[event.configuration!],
+                event.wer == null ? 'N/A' : event.wer + '%', event.totalInferenceMs + ' ms',
+                event.reference ?? '', event.text || '(no speech)']) {
+                row.insertCell().textContent = value;
+            }
+            card.metric.textContent = event.aggregate?.wer == null ? 'N/A' : event.aggregate.wer + '% WER';
+            card.details.textContent = 'Completed ' + event.sampleIndex + ' / ' + event.sampleCount + ' recordings';
             break;
         }
         case 'summary':
@@ -287,6 +342,9 @@ function onEvent(event: Event) {
             const values = [
                 ['Avg inference', event.inferenceMs + ' ms'],
                 ['Avg processing', event.processingMs + ' ms'],
+                ['P95 inference', event.p95InferenceMs + ' ms'],
+                ['Insertions / deletions / substitutions', String(event.insertions) + ' / ' + String(event.deletions) + ' / ' + String(event.substitutions)],
+                ...(event.sampleCount ? [['Recordings', String(event.sampleCount)]] : []),
                 ['Total inference', event.totalInferenceMs + ' ms'],
                 ['Real-time factor', String(event.rtf)],
                 ['Word errors', event.errors + ' / ' + event.referenceWords],
@@ -303,7 +361,7 @@ function onEvent(event: Event) {
                 grid.append(item);
             }
             card.details.replaceChildren(grid);
-            card.transcript.textContent = event.text || '(no speech)';
+            card.transcript.textContent = event.sampleCount ? 'See per-recording results below.' : event.text || '(no speech)';
             break;
         case 'done':
             status.textContent = 'Comparison complete.';
@@ -324,13 +382,19 @@ function encodeFile(file: File): Promise<string> {
 
 runButton.onclick = async () => {
     const file = selectedFile;
-    if (!file || controller || recordingState !== 'idle') return;
-    if (file.size > 28 * 1024 * 1024) {
+    const dataset = source.value !== 'recording' ? source.value : undefined;
+    if ((!dataset && !file) || controller || recordingState !== 'idle') return;
+    if (!dataset && file!.size > 28 * 1024 * 1024) {
         status.textContent = 'Choose a WAV smaller than 28 MiB.';
         return;
     }
     const configurations = choices.filter(choice => choice.checked).map(choice => choice.value);
-    report = new BenchmarkReport(file, reference.value, configurations);
+    const count = Number(sampleCount.value);
+    report = new BenchmarkReport(dataset ? { name: dataset, size: 0 } : file!,
+        dataset ? '' : reference.value, configurations, dataset ? { id: dataset, sampleCount: count } : undefined);
+    sampleResults.hidden = !dataset;
+    sampleRows.replaceChildren();
+    sampleReference.textContent = '';
     controller = new AbortController();
     const signal = controller.signal;
     updateControls();
@@ -339,14 +403,15 @@ runButton.onclick = async () => {
     runs.clear();
     configurations.forEach(createCard);
     progress.value = 0;
-    status.textContent = 'Preparing WAV…';
+    status.textContent = dataset ? 'Preparing dataset…' : 'Preparing WAV…';
 
     try {
-        const wav = await encodeFile(file);
+        const body = dataset ? { dataset, sampleCount: count, configurations }
+            : { wav: await encodeFile(file!), configurations, reference: reference.value };
         const response = await fetch('/replay', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ wav, configurations, reference: reference.value }),
+            body: JSON.stringify(body),
             signal,
         });
         if (!response.ok || !response.body) throw new Error(await response.text());
