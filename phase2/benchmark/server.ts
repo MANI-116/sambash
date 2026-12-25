@@ -25,9 +25,11 @@ app.post('/replay', express.json({ limit: '40mb' }), (request, response) => {
         return;
     }
 
-    const { wav, reference, configurations } = request.body ?? {};
-    if (typeof wav !== 'string' || typeof reference !== 'string' ||
-        reference.length > 10000 || !Array.isArray(configurations) ||
+    const { wav, reference, configurations, dataset, sampleCount } = request.body ?? {};
+    const validSource = dataset === undefined
+        ? typeof wav === 'string' && typeof reference === 'string' && reference.length <= 10000
+        : ['svarah', 'librispeech', 'ami'].includes(dataset) && [10, 50, 100].includes(sampleCount);
+    if (!validSource || !Array.isArray(configurations) ||
         !configurations.length || configurations.some(value => !['fixed-1', 'fixed-2', 'fixed-3', 'vad', 'sliding'].includes(value))) {
         response.status(400).send('Invalid benchmark input.');
         return;
@@ -76,7 +78,9 @@ app.post('/replay', express.json({ limit: '40mb' }), (request, response) => {
         }
     });
 
-    worker.stdin.end(JSON.stringify({ wav, reference, configurations }));
+    worker.stdin.end(JSON.stringify(dataset === undefined
+        ? { wav, reference, configurations }
+        : { dataset, sampleCount, configurations }));
 });
 
 app.listen(3001, '127.0.0.1', () => {
