@@ -45,7 +45,7 @@
     <main>
         <header>
             <h1>Speech benchmark</h1>
-            <p>Compare fixed-duration chunking with one identical recording and the current local Whisper worker.</p>
+            <p>Compare chunking strategies with one identical recording and the current local Whisper worker.</p>
         </header>
         <section class="settings">
             <div>
@@ -61,14 +61,16 @@
                 <a id="download" hidden download>Save WAV</a>
                 <h2 class="compare-heading">2. Run your configurations</h2>
                 <fieldset>
-                    <legend>Chunk duration</legend>
-                    <label><input type="checkbox" value="1" checked>1 second</label>
-                    <label><input type="checkbox" value="2" checked>2 seconds</label>
-                    <label><input type="checkbox" value="3" checked>3 seconds</label>
+                    <legend>Chunking strategies</legend>
+                    <label><input type="checkbox" value="fixed-1" checked>Fixed · 1s</label>
+                    <label><input type="checkbox" value="fixed-2" checked>Fixed · 2s</label>
+                    <label><input type="checkbox" value="fixed-3" checked>Fixed · 3s</label>
+                    <label><input type="checkbox" value="vad" checked>Energy VAD · 500 ms pause / 5s cap</label>
+                    <label><input type="checkbox" value="sliding" checked>Sliding · 3s / 500 ms overlap</label>
                 </fieldset>
                 <button id="run" disabled>Run comparison</button>
                 <button id="stop" class="secondary" disabled>Cancel</button>
-                <p><small>Maximum 3-minute recording. Every selected window reuses the same WAV without playing it through the microphone.</small></p>
+                <p><small>Maximum 3-minute recording. Every selected strategy reuses the same WAV without playing it through the microphone.</small></p>
                 <div id="status" role="status">Record speech or select a WAV to begin.</div>
                 <progress id="progress" value="0" max="1"></progress>
             </div>
@@ -90,13 +92,13 @@ I started speaking before the model was ready.</textarea>
         <section>
             <h2>Comparison</h2>
             <div class="cards" id="cards"></div>
-            <p><small>WER ignores punctuation and case, not number spelling. RTF = total inference time / audio duration. Charts show inference per chunk, not end-to-end latency.</small></p>
+            <p><small>WER ignores punctuation and case, not number spelling. RTF = total inference time / audio duration. Charts show inference per chunk, not end-to-end latency. Sliding windows use exact word-overlap deduplication. Energy VAD retains silence and splits at pauses; it is a heuristic, not neural VAD.</small></p>
         </section>
         <section>
             <h2>Live chunk results</h2>
             <div class="table-scroll" id="scroll">
                 <table>
-                    <thead><tr><th>Window</th><th>Chunk</th><th>Audio</th><th>Inference</th><th>Processing</th><th>Transcript</th></tr></thead>
+                    <thead><tr><th>Strategy</th><th>Chunk</th><th>Source span</th><th>Audio</th><th>Inference</th><th>Processing</th><th>Transcript</th></tr></thead>
                     <tbody id="rows"></tbody>
                 </table>
             </div>
