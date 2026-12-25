@@ -1,0 +1,91 @@
+"""Reproducible, locally cached subsets of public ASR test corpora."""
+import hashlib
+import io
+import json
+import os
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+DATASETS = {
+    "svarah": ("ai4bharat/Svarah", None, "test"),
+    "librispeech": ("openslr/librispeech_asr", "clean", "test"),
+    "ami": ("edinburghcstr/ami", "ihm", "test"),
+}
+SEED = 42
+BUFFER = 128
+COUNTS = (10, 50, 100)
+
+
+def load_samples(dataset_id, count, emit):
+    from datasets import Audio, load_dataset
+    from huggingface_hub import HfApi
+    import soundfile as sf
+
+    if dataset_id not in DATASETS or count not in COUNTS:
+        raise ValueError("Invalid dataset or sample count.")
+    repo, config, split = DATASETS[dataset_id]
+    cache = Path(os.environ.get("STT_DATASET_CACHE", Path.home() / ".cache/sambash/datasets"))
+    cache.mkdir(parents=True, exist_ok=True)
+    manifest_path = cache / f"{dataset_id}-{count}-seed{SEED}-v1.json"
+
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text())
+        if all((cache / row["file"]).is_file() for row in manifest["samples"]):
+            emit("dataset-ready", dataset=manifest["dataset"], cached=True)
+            return manifest, cache
+
+    emit("dataset-loading", dataset=dataset_id, requested=count)
+    try:
+        revision = HfApi().dataset_info(repo).sha
+        stream = load_dataset(repo, config, split=split, revision=revision, streaming=True)
+        stream = stream.cast_column("audio", Audio(decode=False))
+        stream = stream.shuffle(seed=SEED, buffer_size=BUFFER)
+        rows = []
+        for row in stream:
+            reference = next((row[key] for key in ("text", "sentence", "transcript", "transcription", "normalized_text")
+                              if isinstance(row.get(key), str) and row[key].strip()), None)
+            if not reference:
+                continue
+            audio = row["audio"]
+            source = io.BytesIO(audio["bytes"]) if audio.get("bytes") is not None else audio["path"]
+            samples, rate = sf.read(source, dtype="float32", always_2d=True)
+            samples = samples.mean(axis=1)
+            if rate <= 0 or not 0.1 <= len(samples) / rate <= 180 or not np.isfinite(samples).all():
+                continue
+            pcm = np.clip(np.rint(samples * 32768), -32768, 32767).astype("<i2")
+            digest = hashlib.sha256(pcm.tobytes()).hexdigest()
+            filename = f"{rate}-{digest}.npy"
+            if not (cache / filename).exists():
+                with tempfile.NamedTemporaryFile(dir=cache, suffix=".npy", delete=False) as tmp:
+                    np.save(tmp, pcm, allow_pickle=False)
+                    temporary = tmp.name
+                os.replace(temporary, cache / filename)
+            source_id = row.get("id") or row.get("audio_id") or row.get("utt_id") or audio.get("path") or digest
+            rows.append({
+                "sampleId": f"{dataset_id}-{len(rows) + 1:03d}", "sourceId": str(source_id),
+                "speakerId": str(row.get("speaker_id", row.get("speaker", ""))),
+                "reference": reference, "sampleRate": rate, "audioMs": round(len(pcm) / rate * 1000),
+                "sha256": digest, "file": filename,
+            })
+            emit("dataset-progress", loaded=len(rows), requested=count)
+            if len(rows) == count:
+                break
+        if len(rows) != count:
+            raise ValueError(f"Only {len(rows)} valid samples found; expected {count}.")
+    except Exception as error:
+        tip = (" Accept the dataset terms and authenticate via HF_TOKEN or hf auth login."
+               if dataset_id == "svarah" else "")
+        raise RuntimeError(f"Could not load {repo}: {error}.{tip}") from error
+
+    metadata = {"id": dataset_id, "repository": repo, "config": config, "split": split,
+                "revision": revision, "seed": SEED, "shuffleBuffer": BUFFER, "sampleCount": count,
+                "license": "CC BY 4.0"}
+    manifest = {"dataset": metadata, "samples": rows}
+    with tempfile.NamedTemporaryFile(dir=cache, mode="w", encoding="utf-8", delete=False) as tmp:
+        json.dump(manifest, tmp, ensure_ascii=False)
+        temporary = tmp.name
+    os.replace(temporary, manifest_path)
+    emit("dataset-ready", dataset=metadata, cached=False)
+    return manifest, cache
