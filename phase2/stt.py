@@ -41,11 +41,15 @@ for line in sys.stdin:
             print(f"Debug audio: {debug_path}", file=sys.stderr, flush=True)
         started = time.perf_counter()
         segments, _ = model.transcribe(audio, language="en", beam_size=1,
-                                       vad_filter=True, condition_on_previous_text=False)
+                                       vad_filter=True, condition_on_previous_text=False,
+                                       word_timestamps=request.get("wordTimestamps", False))
+        segments = list(segments)
         transcript = " ".join(segment.text.strip() for segment in segments).strip()
+        words = [{"word": word.word, "start": word.start, "end": word.end}
+                 for segment in segments for word in (segment.words or [])]
         elapsed = (time.perf_counter() - started) * 1000
         print(json.dumps({"type": "transcript", "text": transcript,
                           "inferenceMs": round(elapsed),
-                          "audioMs": round(len(audio) / 16)}), flush=True)
+                          "audioMs": round(len(audio) / 16), "words": words}), flush=True)
     except Exception as error:
         print(json.dumps({"type": "error", "message": str(error)}), flush=True)
