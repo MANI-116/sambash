@@ -2,7 +2,7 @@
 import re
 import numpy as np
 
-CONFIGURATIONS = ("fixed-1", "fixed-2", "fixed-3", "vad", "sliding", "full", "silero")
+CONFIGURATIONS = ("fixed-1", "fixed-2", "fixed-3", "vad", "sliding", "full", "silero", "local-agreement", "right-context")
 
 
 def fixed_windows(length, rate, seconds):
@@ -108,7 +108,7 @@ def get_windows(pcm, rate, configuration):
         return vad_windows(pcm, rate)
     if configuration == "sliding":
         return sliding_windows(len(pcm), rate)
-    if configuration in CONFIGURATIONS:
+    if configuration in ("fixed-1", "fixed-2", "fixed-3"):
         return fixed_windows(len(pcm), rate, int(configuration[-1]))
     raise ValueError("Unknown chunking configuration")
 
