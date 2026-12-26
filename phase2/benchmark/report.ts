@@ -7,6 +7,8 @@ export type TraceEvent = {
 type RunStatus = 'pending' | 'running' | 'completed' | 'cancelled' | 'failed' | 'not-run';
 
 const settings: Record<string, object> = {
+    'local-agreement': { strategy: 'rolling', commit: 'two consecutive matching word prefixes', stepMs: 2000, softLimitMs: 15000, externalVad: false },
+    'right-context': { strategy: 'rolling', commit: 'word timestamp at least 1s behind audio end', stepMs: 2000, rightContextMs: 1000, softLimitMs: 15000, externalVad: false },
     full: { strategy: 'full-recording', externalChunking: false },
     silero: { strategy: 'silero-vad', threshold: 0.5, silenceMs: 500, minMs: 1000, maxMs: 5000, speechPadMs: 0, detectorSampleRate: 16000, preservesSilence: true, backend: 'faster-whisper bundled Silero CPU ONNX' },
     'fixed-1': { strategy: 'fixed', windowMs: 1000 },
