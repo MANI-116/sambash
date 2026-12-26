@@ -146,6 +146,8 @@
                             <label class="choice wide"><input type="checkbox" value="silero" checked>Silero VAD · 500 ms pause / 5s cap</label>
                             <label class="choice wide"><input type="checkbox" value="sliding" checked>Sliding · 3s / 500 ms overlap</label>
                             <label class="choice wide"><input type="checkbox" value="full" checked>Full recording · offline baseline</label>
+                            <label class="choice wide"><input type="checkbox" value="local-agreement">Rolling · Local Agreement (2s updates)</label>
+                            <label class="choice wide"><input type="checkbox" value="right-context">Rolling · Right context (1s delay)</label>
                         </div>
                     </fieldset>
                     <div class="controls">
@@ -177,7 +179,7 @@ I started speaking before the model was ready.</textarea>
         <section class="results">
             <div class="section-heading"><h2>Comparison</h2><small>Same source audio across strategies</small></div>
             <div class="cards" id="cards"></div>
-            <p class="note"><small>JiWER scoring lowercases text and removes punctuation, but does not normalize number spelling. Dataset WER is weighted by reference words. RTF is total inference time divided by source audio duration. Latency excludes network and live buffering. Full recording submits each recording in one request, retaining internal Whisper VAD and segmentation. Silero and energy VAD preserve source audio; segmentation timing is reported separately. Energy VAD is a heuristic; sliding overlap is deduplicated by exact word matching.</small></p>
+            <p class="note"><small>JiWER scoring lowercases text and removes punctuation, but does not normalize number spelling. Dataset WER is weighted by reference words. RTF is total inference time divided by source audio duration. Latency excludes network and live buffering. Rolling strategies simulate 2s audio arrivals and serial processing; confirmation latency is estimated, not measured live. Both use word timestamps and a 15s soft buffer limit. Full recording submits each recording in one request, retaining internal Whisper VAD and segmentation. Silero and energy VAD preserve source audio; segmentation timing is reported separately. Energy VAD is a heuristic; sliding overlap is deduplicated by exact word matching.</small></p>
         </section>
         <section class="results" id="sample-results" hidden>
             <div class="section-heading"><h2>Per-recording results</h2></div>
