@@ -37,6 +37,8 @@ type Card = {
 };
 
 const configurationLabels: Record<string, string> = {
+    'local-agreement': 'Rolling · Local Agreement',
+    'right-context': 'Rolling · Right context',
     full: 'Full recording · baseline',
     silero: 'Silero VAD · pause-based',
     'fixed-1': 'Fixed · 1 second',
@@ -310,7 +312,9 @@ function onEvent(event: Event) {
             progress.value = event.index!;
             status.textContent = (event.sampleId ? 'Sample ' + event.sampleIndex + '/' + event.sampleCount + ' · ' : '') + configurationLabels[event.configuration!] + ' · chunk ' + event.index + ' / ' + event.total;
             card.inference.push(event.inferenceMs!);
-            card.transcript.textContent = event.mergedText ?? '';
+            card.transcript.textContent = event.committedText !== undefined
+                ? 'Confirmed: ' + event.committedText + '\n\nProvisional: ' + event.partialText
+                : event.mergedText ?? '';
             card.details.textContent = 'Latest inference: ' + event.inferenceMs + ' ms';
             const row = rows.insertRow();
             for (const value of [configurationLabels[event.configuration!], (event.sampleId ? event.sampleId + ' · ' : '') + event.index + '/' + event.total,
@@ -353,6 +357,13 @@ function onEvent(event: Event) {
                 ['Word errors', event.errors + ' / ' + event.referenceWords],
                 ['Chunks', String(event.chunks)],
                 ['Audio submitted', event.submittedAudioMs + ' ms'],
+                ['Audio workload', String(event.audioWorkloadRatio ?? 'N/A') + '×'],
+                ...(event.avgConfirmationMs != null ? [
+                    ['Avg simulated confirmation', event.avgConfirmationMs + ' ms'],
+                    ['Revision updates', event.revisionRate == null ? 'N/A' : event.revisionRate + '%'],
+                    ['Forced words', String(event.forcedWords)],
+                    ['Unconfirmed audio trimmed', event.droppedUnconfirmedMs + ' ms'],
+                ] : []),
             ];
             for (const [label, value] of values) {
                 const item = document.createElement('div');
