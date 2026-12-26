@@ -137,18 +137,27 @@
                 </div>
                 <div class="run-panel">
                     <fieldset>
-                        <legend>Chunking strategies</legend>
+                        <legend>Whisper Small.en · INT8 / beam 5</legend>
                         <div class="choices">
-                            <label class="choice"><input type="checkbox" value="fixed-1" checked>Fixed 1s</label>
-                            <label class="choice"><input type="checkbox" value="fixed-2" checked>Fixed 2s</label>
-                            <label class="choice"><input type="checkbox" value="fixed-3" checked>Fixed 3s</label>
-                            <label class="choice wide"><input type="checkbox" value="vad" checked>Energy VAD · 500 ms pause / 5s cap</label>
-                            <label class="choice wide"><input type="checkbox" value="silero" checked>Silero VAD · 500 ms pause / 5s cap</label>
-                            <label class="choice wide"><input type="checkbox" value="sliding" checked>Sliding · 3s / 500 ms overlap</label>
+                            <label class="choice"><input type="checkbox" value="fixed-1">Fixed 1s</label>
+                            <label class="choice"><input type="checkbox" value="fixed-2">Fixed 2s</label>
+                            <label class="choice"><input type="checkbox" value="fixed-3">Fixed 3s</label>
+                            <label class="choice wide"><input type="checkbox" value="vad">Energy VAD · 500 ms pause / 5s cap</label>
+                            <label class="choice wide"><input type="checkbox" value="silero">Silero VAD · 500 ms pause / 5s cap</label>
+                            <label class="choice wide"><input type="checkbox" value="sliding">Sliding · 3s / 500 ms overlap</label>
                             <label class="choice wide"><input type="checkbox" value="full" checked>Full recording · offline baseline</label>
                             <label class="choice wide"><input type="checkbox" value="local-agreement">Rolling · Local Agreement (2s updates)</label>
                             <label class="choice wide"><input type="checkbox" value="right-context">Rolling · Right context (1s delay)</label>
                         </div>
+                    </fieldset>
+                    <fieldset>
+                        <legend>Native streaming · CPU</legend>
+                        <div class="choices">
+                            <label class="choice wide"><input type="checkbox" value="moonshine" checked>Moonshine Medium Streaming</label>
+                            <label class="choice wide"><input type="checkbox" value="fastconformer" checked>NVIDIA FastConformer · INT8 CTC</label>
+                            <label class="choice wide"><input type="checkbox" value="nemotron" checked>NVIDIA Nemotron 0.6B · Q8</label>
+                        </div>
+                        <small>One model at a time; 200 ms input frames, unpaced replay. Native graph measures processing per recording, not isolated inference.</small>
                     </fieldset>
                     <div class="controls">
                         <button id="run" disabled>Run comparison</button>
@@ -179,7 +188,7 @@ I started speaking before the model was ready.</textarea>
         <section class="results">
             <div class="section-heading"><h2>Comparison</h2><small>Same source audio across strategies</small></div>
             <div class="cards" id="cards"></div>
-            <p class="note"><small>JiWER scoring lowercases text and removes punctuation, but does not normalize number spelling. Dataset WER is weighted by reference words. RTF is total inference time divided by source audio duration. Latency excludes network and live buffering. Rolling strategies simulate 2s audio arrivals and serial processing; confirmation latency is estimated, not measured live. Both use word timestamps and a 15s soft buffer limit. Full recording submits each recording in one request, retaining internal Whisper VAD and segmentation. Silero and energy VAD preserve source audio; segmentation timing is reported separately. Energy VAD is a heuristic; sliding overlap is deduplicated by exact word matching.</small></p>
+            <p class="note"><small>JiWER scoring lowercases text and removes punctuation, but does not normalize number spelling. Dataset WER is weighted by reference words. Processing RTF is total worker round-trip time divided by audio duration; Whisper also reports inference-only RTF. Native streaming is unpaced and does not measure live conversational latency. Rolling strategies simulate 2s audio arrivals and serial processing; confirmation latency is estimated, not measured live. Both use word timestamps and a 15s soft buffer limit. Full recording submits each recording in one request, retaining internal Whisper VAD and segmentation. Silero and energy VAD preserve source audio; segmentation timing is reported separately. Energy VAD is a heuristic; sliding overlap is deduplicated by exact word matching.</small></p>
         </section>
         <section class="results" id="sample-results" hidden>
             <div class="section-heading"><h2>Per-recording results</h2></div>
@@ -198,3 +207,4 @@ I started speaking before the model was ready.</textarea>
     <script src="/dashboard.js" defer></script>
 </body>
 </html>
+

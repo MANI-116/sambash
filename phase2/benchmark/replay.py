@@ -1,10 +1,10 @@
 """Replay the same WAV through the actual Phase 2 STT worker."""
-import ast
 import base64
 import hashlib
 import io
 import json
 import os
+import sysconfig
 import re
 import subprocess
 import sys
@@ -17,6 +17,8 @@ from jiwer import process_words
 from dataset_loader import load_samples
 from chunking import CONFIGURATIONS, get_windows, merge_overlap
 from rolling import replay_rolling
+
+NATIVE = ("moonshine", "fastconformer", "nemotron")
 
 
 def emit(event_type, **payload):
@@ -90,36 +92,6 @@ def transcribe(worker, pcm, rate, word_timestamps=False):
     }
 
 
-def describe_worker(path):
-    """Inspect the configured worker without importing it or loading a second model."""
-    source = path.read_bytes()
-    details = {"sourceSha256": hashlib.sha256(source).hexdigest(),
-               "metadataSource": "stt.py source and environment (not runtime introspection)"}
-
-    def value(node):
-        try:
-            return ast.literal_eval(node)
-        except (ValueError, TypeError):
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "os"
-                    and node.func.attr == "getenv" and len(node.args) in (1, 2)):
-                name = value(node.args[0])
-                default = value(node.args[1]) if len(node.args) == 2 else None
-                if isinstance(name, str):
-                    return os.getenv(name, default)
-            return None
-
-    for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, ast.Call):
-            continue
-        if isinstance(node.func, ast.Name) and node.func.id == "WhisperModel":
-            details["model"] = value(node.args[0]) if node.args else None
-            details["modelOptions"] = {kw.arg: value(kw.value) for kw in node.keywords if kw.arg}
-        elif isinstance(node.func, ast.Attribute) and node.func.attr == "transcribe":
-            details["transcribeOptions"] = {kw.arg: value(kw.value) for kw in node.keywords if kw.arg}
-    return details
-
-
 def evaluate(worker, pcm, rate, reference, configuration, sample=None):
     if configuration in ('local-agreement', 'right-context'):
         return evaluate_rolling(worker, pcm, rate, reference, configuration, sample)
@@ -190,16 +162,60 @@ def summarize(result, latencies):
         "processingMs": round(result["totalProcessingMs"] / result["chunks"], 1),
         "p95InferenceMs": int(np.percentile(latencies, 95)),
         "rtf": round(result["totalInferenceMs"] / result["sourceAudioMs"], 3),
+        "processingRtf": round(result["totalProcessingMs"] / result["sourceAudioMs"], 3),
+        "rtfBasis": "inference only",
         "audioWorkloadRatio": round(result["submittedAudioMs"] / result["sourceAudioMs"], 3),
         "avgConfirmationMs": round(result.get("confirmationDelayMsSum", 0) / result["confirmedWords"], 1) if result.get("confirmedWords") else None,
         "revisionRate": round(100 * result.get("revisionUpdates", 0) / result["comparableUpdates"], 2) if result.get("comparableUpdates") else None,
     }
 
 
+def evaluate_native(worker, pcm, rate, reference, configuration, sample=None):
+    labels = {"configuration": configuration}
+    if sample:
+        labels.update(sampleId=sample["sampleId"], sampleIndex=sample["sampleIndex"],
+                      sampleCount=sample["sampleCount"])
+    duration = round(len(pcm) / rate * 1000)
+    emit("run", total=1, **labels)
+    started = time.perf_counter()
+    worker.stdin.write(json.dumps({"pcm": base64.b64encode(pcm.tobytes()).decode("ascii"),
+                                   "sampleRate": rate}) + "\n")
+    worker.stdin.flush()
+    first_partial = None
+    while True:
+        event = read_result(worker)
+        if event["type"] == "partial":
+            first_partial = event["elapsedMs"] if first_partial is None else first_partial
+            emit("partial", **labels, text=event["text"], sourceEndMs=event["sourceEndMs"],
+                 elapsedMs=event["elapsedMs"])
+        elif event["type"] == "transcript":
+            break
+        else:
+            raise RuntimeError("Unexpected streaming worker response.")
+    processing = round((time.perf_counter() - started) * 1000, 2)
+    emit("chunk", **labels, index=1, total=1, startMs=0, endMs=duration, audioMs=duration,
+         inferenceMs=None, processingMs=processing, text=event["text"], mergedText=event["text"])
+    return {**labels, "text": event["text"], **score(reference, event["text"]),
+            "sourceAudioMs": duration, "submittedAudioMs": duration, "chunks": 1,
+            "totalInferenceMs": 0, "totalProcessingMs": processing,
+            "streamWorkMs": event["processingMs"], "firstPartialMsSum": first_partial or 0,
+            "firstPartialCount": int(first_partial is not None)}, [processing]
+
+
+def summarize_native(result, latencies):
+    summary = summarize(result, latencies)
+    return {**summary, "inferenceMs": None, "p95InferenceMs": None, "totalInferenceMs": None,
+            "rtf": round(result["totalProcessingMs"] / result["sourceAudioMs"], 3),
+            "rtfBasis": "end-to-end processing, unpaced replay", "timingMode": "unpaced streaming",
+            "p95ProcessingMs": round(float(np.percentile(latencies, 95)), 2),
+            "avgFirstPartialMs": round(result["firstPartialMsSum"] / result["firstPartialCount"], 2)
+            if result["firstPartialCount"] else None}
+
+
 def replay(request):
     configurations = list(dict.fromkeys(request["configurations"]))
-    if not configurations or any(value not in CONFIGURATIONS for value in configurations):
-        raise ValueError("Select at least one supported chunking configuration.")
+    if not configurations or any(value not in (*CONFIGURATIONS, *NATIVE) for value in configurations):
+        raise ValueError("Select at least one supported configuration.")
 
     dataset_mode = "dataset" in request
     if dataset_mode:
@@ -213,50 +229,85 @@ def replay(request):
         source = {"audioMs": round(len(first_pcm) / first_rate * 1000), "sampleRate": first_rate,
                   "audioSha256": hashlib.sha256(base64.b64decode(request["wav"])).hexdigest()}
 
-    worker_path = Path(__file__).resolve().parents[1] / "stt.py"
-    emit("loading", model=describe_worker(worker_path), evaluator="jiwer", **source)
-    environment = {**os.environ, "STT_DEBUG_AUDIO": "0"}
-    with subprocess.Popen(
-        [sys.executable, str(worker_path)],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        text=True, bufsize=1, env=environment,
-    ) as worker:
+    worker_path = Path(__file__).with_name("model_worker.py")
+    groups = []
+    whisper_configs = [c for c in configurations if c not in NATIVE]
+    if whisper_configs:
+        groups.append(("whisper", whisper_configs))
+    groups.extend((c, [c]) for c in configurations if c in NATIVE)
+    counters = ("errors", "referenceWords", "insertions", "deletions", "substitutions",
+                "sourceAudioMs", "submittedAudioMs", "totalInferenceMs", "totalProcessingMs", "chunks",
+                "segmentationMs", "confirmationDelayMsSum", "confirmedWords", "revisionUpdates",
+                "comparableUpdates", "forcedWords", "droppedUnconfirmedMs", "streamWorkMs",
+                "firstPartialMsSum", "firstPartialCount")
+    for engine, selected in groups:
+        native = engine != "whisper"
+        evaluator = evaluate_native if native else evaluate
+        summarize_run = summarize_native if native else summarize
+        emit("loading", engine=engine, configurations=selected, evaluator="jiwer", **source)
+        worker = None
         try:
-            if read_result(worker)["type"] != "ready":
+            env = os.environ.copy()
+            if engine == "whisper":
+                packages = Path(sysconfig.get_path("purelib")) / "nvidia"
+                libraries = [str(packages / name / "lib") for name in ("cublas", "cudnn")
+                             if (packages / name / "lib").is_dir()]
+                env["LD_LIBRARY_PATH"] = ":".join(libraries + ([env["LD_LIBRARY_PATH"]] if env.get("LD_LIBRARY_PATH") else []))
+            worker = subprocess.Popen([sys.executable, str(worker_path), engine], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, text=True, bufsize=1, env=env)
+            ready = read_result(worker)
+            if ready["type"] != "ready":
                 raise RuntimeError("Worker did not become ready.")
-            emit("warming")
-            transcribe(worker, first_pcm[:first_rate * 3], first_rate)
-            emit("ready")
-            if not dataset_mode:
-                for configuration in configurations:
-                    result, latencies = evaluate(worker, first_pcm, first_rate, request["reference"], configuration)
-                    emit("summary", **summarize(result, latencies))
+            emit("model-ready", engine=engine, configurations=selected, model=ready["model"])
+            emit("warming", engine=engine)
+            if native:
+                worker.stdin.write(json.dumps({"pcm": base64.b64encode(first_pcm[:first_rate * 3].tobytes()).decode("ascii"),
+                                               "sampleRate": first_rate}) + "\n")
+                worker.stdin.flush()
+                while read_result(worker)["type"] != "transcript":
+                    pass
             else:
-                counters = ("errors", "referenceWords", "insertions", "deletions", "substitutions",
-                            "sourceAudioMs", "submittedAudioMs", "totalInferenceMs", "totalProcessingMs", "chunks", "segmentationMs", "confirmationDelayMsSum", "confirmedWords",
-                            "revisionUpdates", "comparableUpdates", "forcedWords", "droppedUnconfirmedMs")
-                totals = {c: {key: 0 for key in counters} for c in configurations}
-                times = {c: [] for c in configurations}
+                transcribe(worker, first_pcm[:first_rate * 3], first_rate)
+            emit("ready", engine=engine)
+            if not dataset_mode:
+                for configuration in selected:
+                    result, latencies = evaluator(worker, first_pcm, first_rate, request["reference"], configuration)
+                    emit("summary", **summarize_run(result, latencies))
+            else:
+                totals = {c: {key: 0 for key in counters} for c in selected}
+                times = {c: [] for c in selected}
                 for index, sample in enumerate(samples, 1):
                     pcm = np.load(cache / sample["file"], allow_pickle=False)
                     public = {key: value for key, value in sample.items() if key != "file"}
                     public.update(sampleIndex=index, sampleCount=len(samples))
-                    emit("sample", **public)
-                    for configuration in configurations:
-                        result, latencies = evaluate(worker, pcm, sample["sampleRate"],
-                                                     sample["reference"], configuration, public)
+                    emit("sample", **public, engine=engine)
+                    for configuration in selected:
+                        result, latencies = evaluator(worker, pcm, sample["sampleRate"], sample["reference"], configuration, public)
                         for key in counters:
                             totals[configuration][key] += result.get(key, 0)
                         times[configuration].extend(latencies)
-                        aggregate = summarize(totals[configuration], times[configuration])
-                        emit("sample-summary", **summarize(result, latencies), reference=sample["reference"],
-                             aggregate=aggregate)
-                for configuration in configurations:
+                        emit("sample-summary", **summarize_run(result, latencies), reference=sample["reference"],
+                             aggregate=summarize_run(totals[configuration], times[configuration]))
+                for configuration in selected:
                     emit("summary", configuration=configuration, sampleCount=len(samples),
-                         **summarize(totals[configuration], times[configuration]))
-            emit("done")
+                         **summarize_run(totals[configuration], times[configuration]))
+        except Exception as error:
+            for configuration in selected:
+                emit("model-error", configuration=configuration, engine=engine, message=str(error))
         finally:
-            worker.terminate()
+            if worker is not None:
+                worker.stdin.close()
+                try:
+                    worker.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    worker.terminate()
+                    try:
+                        worker.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        worker.kill()
+                        worker.wait()
+                worker.stdout.close()
+    emit("done")
 
 
 
@@ -266,3 +317,4 @@ if __name__ == "__main__":
     except Exception as error:
         emit("error", message=str(error))
         sys.exit(1)
+

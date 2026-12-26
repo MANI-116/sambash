@@ -7,6 +7,9 @@ export type TraceEvent = {
 type RunStatus = 'pending' | 'running' | 'completed' | 'cancelled' | 'failed' | 'not-run';
 
 const settings: Record<string, object> = {
+    moonshine: { strategy: 'native-streaming', frameMs: 200 },
+    fastconformer: { strategy: 'native-streaming', frameMs: 200 },
+    nemotron: { strategy: 'native-streaming', frameMs: 200 },
     'local-agreement': { strategy: 'rolling', commit: 'two consecutive matching word prefixes', stepMs: 2000, softLimitMs: 15000, externalVad: false },
     'right-context': { strategy: 'rolling', commit: 'word timestamp at least 1s behind audio end', stepMs: 2000, rightContextMs: 1000, softLimitMs: 15000, externalVad: false },
     full: { strategy: 'full-recording', externalChunking: false },
@@ -19,7 +22,7 @@ const settings: Record<string, object> = {
 };
 
 export class BenchmarkReport {
-    readonly schemaVersion = 2;
+    readonly schemaVersion = 3;
     dataset: unknown = null;
     evaluator: unknown = null;
     samples: TraceEvent[] = [];
@@ -29,6 +32,7 @@ export class BenchmarkReport {
     status: 'running' | 'completed' | 'cancelled' | 'failed' = 'running';
     error: string | null = null;
     model: unknown = null;
+    models: Record<string, unknown> = {};
     audio: { name: string; bytes: number | null; durationMs?: number; sampleRate?: number; sha256?: string };
     configurations;
     readonly reference: string;
@@ -67,7 +71,12 @@ export class BenchmarkReport {
             this.audio.durationMs = Number(event.audioMs);
             if (typeof event.sampleRate === 'number') this.audio.sampleRate = event.sampleRate;
             if (typeof event.audioSha256 === 'string') this.audio.sha256 = event.audioSha256;
-            this.model = event.model ?? null;
+            if (event.model) this.model = event.model;
+        } else if (event.type === 'model-ready') {
+            this.models[String(event.engine)] = event.model;
+            if (event.engine === 'whisper') this.model = event.model;
+        } else if (event.type === 'model-error' && run) {
+            run.status = 'failed';
         } else if (event.type === 'run' && run) {
             run.status = 'running';
         } else if (event.type === 'chunk' && run) {
@@ -98,3 +107,4 @@ export class BenchmarkReport {
         return JSON.stringify(report, null, 2);
     }
 }
+

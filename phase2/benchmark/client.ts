@@ -37,9 +37,12 @@ type Card = {
 };
 
 const configurationLabels: Record<string, string> = {
+    moonshine: 'Moonshine Medium · streaming',
+    fastconformer: 'NVIDIA FastConformer · INT8 CTC',
+    nemotron: 'NVIDIA Nemotron · Q8',
     'local-agreement': 'Rolling · Local Agreement',
     'right-context': 'Rolling · Right context',
-    full: 'Full recording · baseline',
+    full: 'Whisper Small · full baseline',
     silero: 'Silero VAD · pause-based',
     'fixed-1': 'Fixed · 1 second',
     'fixed-2': 'Fixed · 2 seconds',
@@ -47,6 +50,8 @@ const configurationLabels: Record<string, string> = {
     vad: 'Energy VAD · pause-based',
     sliding: 'Sliding · 3s / 0.5s overlap',
 };
+const native = new Set(['moonshine', 'fastconformer', 'nemotron']);
+let modelFailures = 0;
 const runs = new Map<string, Card>();
 let controller: AbortController | undefined;
 let report: BenchmarkReport | undefined;
@@ -220,12 +225,12 @@ function createCard(configuration: string) {
     const canvas = document.createElement('canvas');
     canvas.width = 320;
     canvas.height = 120;
-    canvas.setAttribute('aria-label', 'Inference latency by chunk');
+    canvas.setAttribute('aria-label', native.has(configuration) ? 'Processing latency by recording' : 'Inference latency by chunk');
     const transcript = document.createElement('div');
     transcript.className = 'transcript';
     const chartLabel = document.createElement('div');
     chartLabel.className = 'chart-label';
-    chartLabel.textContent = 'Inference per chunk';
+    chartLabel.textContent = native.has(configuration) ? 'Processing per recording' : 'Inference per chunk';
     const transcriptLabel = document.createElement('div');
     transcriptLabel.className = 'transcript-label';
     transcriptLabel.textContent = 'Transcript';
@@ -293,7 +298,17 @@ function onEvent(event: Event) {
             sampleReference.textContent = 'Sample ' + event.sampleIndex + ' / ' + event.sampleCount + '\n' + event.reference;
             break;
         case 'loading':
-            status.textContent = 'Loading Whisper — ' + (event.audioMs! / 1000).toFixed(1) + ' seconds of audio';
+            status.textContent = 'Loading ' + String(event.engine ?? 'Whisper') + ' — ' + (event.audioMs! / 1000).toFixed(1) + ' seconds of audio';
+            break;
+        case 'model-ready':
+            status.textContent = 'Loaded ' + String(event.engine);
+            break;
+        case 'model-error':
+            modelFailures++;
+            if (card) { card.metric.textContent = 'Failed'; card.transcript.textContent = event.message ?? 'Model failed'; }
+            break;
+        case 'partial':
+            if (card) card.transcript.textContent = event.text ?? '';
             break;
         case 'warming':
             status.textContent = 'Warming up model (excluded from results)…';
@@ -311,15 +326,15 @@ function onEvent(event: Event) {
             if (!card) break;
             progress.value = event.index!;
             status.textContent = (event.sampleId ? 'Sample ' + event.sampleIndex + '/' + event.sampleCount + ' · ' : '') + configurationLabels[event.configuration!] + ' · chunk ' + event.index + ' / ' + event.total;
-            card.inference.push(event.inferenceMs!);
+            card.inference.push(event.inferenceMs ?? event.processingMs!);
             card.transcript.textContent = event.committedText !== undefined
                 ? 'Confirmed: ' + event.committedText + '\n\nProvisional: ' + event.partialText
                 : event.mergedText ?? '';
-            card.details.textContent = 'Latest inference: ' + event.inferenceMs + ' ms';
+            card.details.textContent = 'Latest processing: ' + event.processingMs + ' ms';
             const row = rows.insertRow();
             for (const value of [configurationLabels[event.configuration!], (event.sampleId ? event.sampleId + ' · ' : '') + event.index + '/' + event.total,
                 event.startMs + '–' + event.endMs + ' ms',
-                event.audioMs + ' ms', event.inferenceMs + ' ms', event.processingMs + ' ms', event.text || '(no speech)']) {
+                event.audioMs + ' ms', event.inferenceMs == null ? 'N/A' : event.inferenceMs + ' ms', event.processingMs + ' ms', event.text || '(no speech)']) {
                 row.insertCell().textContent = value;
             }
             if (rows.rows.length > 500) rows.deleteRow(0);
@@ -332,7 +347,7 @@ function onEvent(event: Event) {
             if (!card) break;
             const row = sampleRows.insertRow();
             for (const value of [event.sampleId!, configurationLabels[event.configuration!],
-                event.wer == null ? 'N/A' : event.wer + '%', event.totalInferenceMs + ' ms',
+                event.wer == null ? 'N/A' : event.wer + '%', event.totalInferenceMs == null ? 'N/A' : event.totalInferenceMs + ' ms',
                 event.reference ?? '', event.text || '(no speech)']) {
                 row.insertCell().textContent = value;
             }
@@ -346,14 +361,16 @@ function onEvent(event: Event) {
             const grid = document.createElement('dl');
             grid.className = 'metric-grid';
             const values = [
-                ['Avg inference', event.inferenceMs + ' ms'],
+                ['Avg inference', event.inferenceMs == null ? 'N/A' : event.inferenceMs + ' ms'],
                 ['Avg processing', event.processingMs + ' ms'],
-                ['P95 inference', event.p95InferenceMs + ' ms'],
+                ['P95 inference', event.p95InferenceMs == null ? 'N/A' : event.p95InferenceMs + ' ms'],
+                ...(native.has(event.configuration!) ? [['P95 processing', event.p95ProcessingMs + ' ms'], ['First partial (unpaced)', event.avgFirstPartialMs == null ? 'N/A' : event.avgFirstPartialMs + ' ms']] : []),
                 ['Insertions / deletions / substitutions', String(event.insertions) + ' / ' + String(event.deletions) + ' / ' + String(event.substitutions)],
                 ...(event.sampleCount ? [['Recordings', String(event.sampleCount)]] : []),
-                ['Total inference', event.totalInferenceMs + ' ms'],
+                ['Total inference', event.totalInferenceMs == null ? 'N/A' : event.totalInferenceMs + ' ms'],
                 ['Segmentation', String(event.segmentationMs ?? 0) + ' ms'],
-                ['Real-time factor', String(event.rtf)],
+                ['Processing RTF (all models)', String(event.processingRtf)],
+                ...(!native.has(event.configuration!) ? [['Inference RTF', String(event.rtf)]] : []),
                 ['Word errors', event.errors + ' / ' + event.referenceWords],
                 ['Chunks', String(event.chunks)],
                 ['Audio submitted', event.submittedAudioMs + ' ms'],
@@ -378,7 +395,7 @@ function onEvent(event: Event) {
             card.transcript.textContent = event.sampleCount ? 'See per-recording results below.' : event.text || '(no speech)';
             break;
         case 'done':
-            status.textContent = 'Comparison complete.';
+            status.textContent = modelFailures ? 'Comparison finished with ' + modelFailures + ' failed configurations.' : 'Comparison complete.';
             break;
         case 'error':
             throw new Error(event.message ?? 'Benchmark failed.');
@@ -415,6 +432,7 @@ runButton.onclick = async () => {
     cards.replaceChildren();
     rows.replaceChildren();
     runs.clear();
+    modelFailures = 0;
     configurations.forEach(createCard);
     progress.value = 0;
     status.textContent = dataset ? 'Preparing dataset…' : 'Preparing WAV…';
@@ -448,7 +466,7 @@ runButton.onclick = async () => {
                 }
             }
             if (!done) throw new Error('Replay ended before completion.');
-            report.finish('completed');
+            report.finish(modelFailures ? 'failed' : 'completed', modelFailures ? 'One or more configurations failed.' : null);
         } finally {
             await reader.cancel().catch(() => {});
         }
@@ -474,3 +492,4 @@ reportButton.onclick = () => {
 stopButton.onclick = () => controller?.abort();
 drawGraphs();
 updateControls();
+
