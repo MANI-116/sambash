@@ -16,6 +16,7 @@ from scipy.io import wavfile
 from jiwer import process_words
 from dataset_loader import load_samples
 from chunking import CONFIGURATIONS, get_windows, merge_overlap
+from rolling import replay_rolling
 
 
 def emit(event_type, **payload):
@@ -68,17 +69,20 @@ def read_result(worker):
     return result
 
 
-def transcribe(worker, pcm, rate):
+def transcribe(worker, pcm, rate, word_timestamps=False):
     started = time.perf_counter()
     worker.stdin.write(json.dumps({
         "pcm": base64.b64encode(pcm.tobytes()).decode("ascii"),
-        "sampleRate": rate,
+        "sampleRate": rate, "wordTimestamps": word_timestamps,
     }) + "\n")
     worker.stdin.flush()
     result = read_result(worker)
     if result["type"] != "transcript":
         raise RuntimeError("Unexpected worker response.")
+    if word_timestamps and "words" not in result:
+        raise RuntimeError("Worker does not support word timestamps; update phase2/stt.py.")
     return {
+        **({"words": result["words"]} if word_timestamps else {}),
         "text": result["text"],
         "inferenceMs": result["inferenceMs"],
         "processingMs": round((time.perf_counter() - started) * 1000),
@@ -117,6 +121,8 @@ def describe_worker(path):
 
 
 def evaluate(worker, pcm, rate, reference, configuration, sample=None):
+    if configuration in ('local-agreement', 'right-context'):
+        return evaluate_rolling(worker, pcm, rate, reference, configuration, sample)
     segmentation_started = time.perf_counter()
     windows = get_windows(pcm, rate, configuration)
     segmentation_ms = round((time.perf_counter() - segmentation_started) * 1000)
@@ -150,6 +156,31 @@ def evaluate(worker, pcm, rate, reference, configuration, sample=None):
     }, [item["inferenceMs"] for item in timings]
 
 
+def evaluate_rolling(worker, pcm, rate, reference, configuration, sample):
+    labels = {"configuration": configuration}
+    if sample:
+        labels.update(sampleId=sample["sampleId"], sampleIndex=sample["sampleIndex"],
+                      sampleCount=sample["sampleCount"])
+    total = (len(pcm) + 2 * rate - 1) // (2 * rate)
+    emit("run", total=total, **labels)
+
+    def on_chunk(index, total, start, end, result, state):
+        emit("chunk", index=index, total=total, startMs=round(start / rate * 1000),
+             endMs=round(end / rate * 1000), **labels, **result, **state)
+
+    text, timings, metrics = replay_rolling(
+        pcm, rate, configuration,
+        lambda audio, sr: transcribe(worker, audio, sr, word_timestamps=True), on_chunk)
+    return {
+        **labels, "text": text, **score(reference, text), **metrics,
+        "sourceAudioMs": round(len(pcm) / rate * 1000),
+        "submittedAudioMs": sum(item["audioMs"] for item in timings),
+        "totalInferenceMs": sum(item["inferenceMs"] for item in timings),
+        "totalProcessingMs": sum(item["processingMs"] for item in timings),
+        "chunks": len(timings), "segmentationMs": 0,
+    }, [item["inferenceMs"] for item in timings]
+
+
 def summarize(result, latencies):
     return {
         **result,
@@ -159,6 +190,9 @@ def summarize(result, latencies):
         "processingMs": round(result["totalProcessingMs"] / result["chunks"], 1),
         "p95InferenceMs": int(np.percentile(latencies, 95)),
         "rtf": round(result["totalInferenceMs"] / result["sourceAudioMs"], 3),
+        "audioWorkloadRatio": round(result["submittedAudioMs"] / result["sourceAudioMs"], 3),
+        "avgConfirmationMs": round(result.get("confirmationDelayMsSum", 0) / result["confirmedWords"], 1) if result.get("confirmedWords") else None,
+        "revisionRate": round(100 * result.get("revisionUpdates", 0) / result["comparableUpdates"], 2) if result.get("comparableUpdates") else None,
     }
 
 
@@ -199,7 +233,8 @@ def replay(request):
                     emit("summary", **summarize(result, latencies))
             else:
                 counters = ("errors", "referenceWords", "insertions", "deletions", "substitutions",
-                            "sourceAudioMs", "submittedAudioMs", "totalInferenceMs", "totalProcessingMs", "chunks", "segmentationMs")
+                            "sourceAudioMs", "submittedAudioMs", "totalInferenceMs", "totalProcessingMs", "chunks", "segmentationMs", "confirmationDelayMsSum", "confirmedWords",
+                            "revisionUpdates", "comparableUpdates", "forcedWords", "droppedUnconfirmedMs")
                 totals = {c: {key: 0 for key in counters} for c in configurations}
                 times = {c: [] for c in configurations}
                 for index, sample in enumerate(samples, 1):
@@ -211,7 +246,7 @@ def replay(request):
                         result, latencies = evaluate(worker, pcm, sample["sampleRate"],
                                                      sample["reference"], configuration, public)
                         for key in counters:
-                            totals[configuration][key] += result[key]
+                            totals[configuration][key] += result.get(key, 0)
                         times[configuration].extend(latencies)
                         aggregate = summarize(totals[configuration], times[configuration])
                         emit("sample-summary", **summarize(result, latencies), reference=sample["reference"],
